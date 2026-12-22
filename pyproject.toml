@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "immersion-vpn"
+description = "A simple desktop client for the free VPN Gate servers"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["PyQt6>=6.6", "certifi", "cryptography>=42"]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pyinstaller>=6.10"]
+
+[project.gui-scripts]
+immersion-vpn = "immersionvpn.__main__:main"
+
+[tool.setuptools]
+packages = ["immersionvpn"]
+package-data = { immersionvpn = ["assets/*", "languages/*"] }
+
+[tool.setuptools.dynamic]
+version = { attr = "immersionvpn.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests"]
