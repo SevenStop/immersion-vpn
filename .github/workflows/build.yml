@@ -115,6 +115,9 @@ jobs:
       - name: Try a real connection  # The servers are other people's, and may be away.
         continue-on-error: true
         run: sudo -E env "PATH=$PATH" "OPENVPN_BIN=$PWD/build/openvpn" python tools/check_connecting.py
+      - name: Try the built app
+        continue-on-error: true
+        run: tools/check_mac.sh
       - run: python -m pytest  # Last, so that one run shows everything: Macs are slow to get.
         env:
           QT_QPA_PLATFORM: offscreen

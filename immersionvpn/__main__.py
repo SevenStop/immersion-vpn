@@ -8,6 +8,7 @@ import signal
 import socket
 import sys
 import time
+from collections.abc import Callable
 from logging.handlers import RotatingFileHandler
 
 from immersionvpn import helper, system
@@ -16,7 +17,7 @@ system.leave_no_libraries()
 if __name__ == "__main__" and sys.argv[1:2] and sys.argv[1] in helper.JOBS:
     helper.run(sys.argv[1:])  # Never returns, and never loads what draws windows.
 
-from PyQt6.QtCore import QEvent, QLockFile, QObject, QSocketNotifier, QTimer
+from PyQt6.QtCore import QEvent, QEventLoop, QLockFile, QObject, QSocketNotifier, QTimer
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from immersionvpn import APP_NAME, __version__, i18n, programs, system, theme, tray, updates
@@ -48,8 +49,9 @@ def _show_other_copy(storage: Storage) -> bool:
 class _Asked(QObject):
     """What Linux and Mac ask of the whole app, and not of its window."""
 
-    def __init__(self, app: QApplication, window: MainWindow):
+    def __init__(self, app: QApplication, window: MainWindow, end: Callable[[], None]):
         super().__init__(app)
+        self._end = end
         self._window, self._began = window, time.monotonic()
         app.installEventFilter(self)
         # The user logs out, or the computer shuts down: end the connection properly.
@@ -70,6 +72,12 @@ class _Asked(QObject):
     def eventFilter(self, _watched, event) -> bool:
         if event.type() == QEvent.Type.Quit:  # Mac: Quit in the menu or the Dock, or Cmd+Q.
             self._window.quit()  # Closing the window may only hide it.
+            # Disconnecting takes a moment. An answer before the end would mean "no" to a Mac,
+            # which would then not log out or shut down.
+            wait = QEventLoop()
+            QTimer.singleShot(20_000, wait.quit)
+            wait.exec()
+            self._end()
             return True
         if system.MAC and event.type() == QEvent.Type.ApplicationActivate \
                 and not self._window.isVisible() and time.monotonic() - self._began > 3:
@@ -107,6 +115,13 @@ def main() -> int:
                 None, APP_NAME, i18n.tr("{app} is already running.", app=APP_NAME))
             return 0
 
+    def end(code: int = 0) -> None:
+        # Everything is saved and disconnected by now. Waiting for downloads that nobody needs
+        # any more would keep a closed app running, and in the way of a new one.
+        lock.unlock()
+        logging.shutdown()
+        os._exit(code)
+
     system.show_running()
     updates.remove_old_portable()
     window = MainWindow(storage)
@@ -114,7 +129,7 @@ def main() -> int:
     window.listen_for_others()
     window.tray.show()
     if not system.WINDOWS:
-        window.asked = _Asked(app, window)
+        window.asked = _Asked(app, window, end)
     hidden = hidden and window.tray.usable and storage.settings.notice_accepted
     if not hidden:
         window.show()
@@ -129,12 +144,7 @@ def main() -> int:
             window.show_missing(programs.OPENVPN)
 
     QTimer.singleShot(0, begin)
-    code = app.exec()
-    # Everything is saved and disconnected by now. Waiting for downloads that nobody needs
-    # any more would keep a closed app running, and in the way of a new one.
-    lock.unlock()
-    logging.shutdown()
-    os._exit(code)
+    end(app.exec())
 
 
 if __name__ == "__main__":
