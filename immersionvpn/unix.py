@@ -111,6 +111,12 @@ def _primary() -> str:
     return f"Setup:/Network/Service/{found[1]}/DNS" if found else ""
 
 
+def _has_names(tunnel: str) -> bool:
+    """Whether systemd-resolved still has what we set: "Link 5 (tun0): 8.8.8.8"."""
+    return all(re.search(r"\): *\S", run("resolvectl", what, tunnel).stdout)
+               for what in ("dns", "domain"))
+
+
 def set_dns(servers: Iterable[str], tunnel: str) -> None:
     """Look names up inside the VPN. ``tunnel`` is our address there. Raises OSError."""
     servers = list(servers)
@@ -127,9 +133,21 @@ def set_dns(servers: Iterable[str], tunnel: str) -> None:
         name = interface_of(tunnel)
         if not name:
             raise OSError("the VPN's adapter is unknown")
-        _must("resolvectl", "dns", name, *servers)
-        _must("resolvectl", "domain", name, "~.")  # Every name, not only some.
-        run("resolvectl", "default-route", name, "yes")
+        # When the system has finished registering the new adapter, it may empty these settings
+        # again without a word (Ubuntu 22.04). They count once they have stayed for a while.
+        until = time.monotonic() + 15
+        stayed = 0
+        while stayed < 10:
+            if time.monotonic() > until:
+                raise OSError("the system does not keep the VPN's name servers")
+            if stayed and _has_names(name):
+                stayed += 1
+            else:
+                _must("resolvectl", "dns", name, *servers)
+                _must("resolvectl", "domain", name, "~.")  # Every name, not only some.
+                run("resolvectl", "default-route", name, "yes")
+                stayed = 1
+            time.sleep(0.1)
         run("resolvectl", "flush-caches")
         return
     unset_dns()

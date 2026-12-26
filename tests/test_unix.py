@@ -138,14 +138,36 @@ def test_names_on_a_mac_are_looked_up_as_before_afterwards(mac):
 def test_names_on_linux(linux, tmp_path, monkeypatch):
     monkeypatch.setattr(unix, "find", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(unix.os.path, "realpath", lambda path: "/run/systemd/resolve/stub.conf")
-    unix.set_dns(["8.8.8.8"], TUNNEL)
-    assert ("resolvectl", "domain", "tun0", "~.", "") in linux.asked
+    with monkeypatch.context() as patch:
+        patch.setattr(unix.time, "sleep", lambda seconds: None)
+        kept = iter([True, False] + [True] * 20)  # The system empties them once.
+        patch.setattr(unix, "_has_names", lambda tunnel: next(kept))
+        unix.set_dns(["8.8.8.8"], TUNNEL)
+        assert linux.asked.count(("resolvectl", "domain", "tun0", "~.", "")) == 2
+        assert linux.asked[-1][1] == "flush-caches"
+        clock = iter(range(100))
+        patch.setattr(unix.time, "monotonic", lambda: next(clock))
+        patch.setattr(unix, "_has_names", lambda tunnel: False)
+        with pytest.raises(OSError, match="does not keep"):
+            unix.set_dns(["8.8.8.8"], TUNNEL)
     monkeypatch.setattr(unix.os.path, "realpath", lambda path: "/etc/resolv.conf")
     unix.set_dns(["8.8.8.8"], TUNNEL)
     assert "nameserver 8.8.8.8" in (tmp_path / "names").read_text()
     assert linux.asked[-1][:2] == ("mount", "--bind")
     unix.unset_dns()
     assert linux.asked[-1][0] == "umount" and not (tmp_path / "names").exists()
+
+
+@pytest.mark.parametrize("dns, domain, kept", [
+    ("Link 5 (tun0): 8.8.8.8 1.1.1.1", "Link 5 (tun0): ~.", True),
+    ("Link 5 (tun0):", "Link 5 (tun0):", False), ("Link 5 (tun0): 8.8.8.8", "Link 5 (tun0):", False),
+    ("", "", False),
+])
+def test_noticing_that_the_system_emptied_the_name_servers(monkeypatch, dns, domain, kept):
+    import types
+    said = {"dns": dns, "domain": domain}
+    monkeypatch.setattr(unix, "run", lambda name, what, tunnel: types.SimpleNamespace(stdout=said[what]))
+    assert unix._has_names("tun0") is kept
 
 
 class Process:
