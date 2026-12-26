@@ -219,6 +219,9 @@ class VpnProcess:
 
     def _read_line(self, line: str, timer: threading.Timer) -> None:
         self._on_log(line)
+        if self._giving_up or self._ask_again:
+            self._process.terminate()  # OpenVPN may miss this while it restarts by itself.
+            return
         lowered = line.lower()
         for text, reason in _REASONS:
             if text.lower() in lowered:
@@ -229,8 +232,7 @@ class VpnProcess:
             self._giving_up = self._refused == self._refusals_allowed
             if self._giving_up:
                 self._process.terminate()  # Nothing on the computer was changed yet.
-        if self._giving_up:
-            return
+                return
         pause = re.search(r"Restart pause, (\d+) second", line)
         if pause and int(pause[1]) > 1 and self._refused and not self._was_connected:
             # OpenVPN 2.7 insists on waiting ten seconds after a refusal, but a

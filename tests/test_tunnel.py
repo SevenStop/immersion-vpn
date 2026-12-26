@@ -375,3 +375,25 @@ def test_real_openvpn_gets_past_a_full_server(authority, refused, allowed, outco
         assert "full" in states[-1][1]
     else:
         assert process.stop(wait=8) and states[-1][0] == engine.DISCONNECTED
+
+
+@pytest.mark.parametrize("allowed", [1, 5])
+def test_openvpn_is_told_to_end_until_it_does(allowed):
+    """OpenVPN loses a signal that arrives while it restarts by itself."""
+    class Deaf:
+        asked = 0
+
+        def terminate(self):
+            self.asked += 1
+
+    process = engine.VpnProcess("", "", lambda state, message: None, refusals=allowed)
+    process._process = Deaf()
+    for line in ("AUTH: Received control message: AUTH_FAILED",
+                 "SIGUSR1[soft,auth-failure] received, process restarting",
+                 "Restart pause, 10 second(s)"):
+        process._read_line(line, None)
+    before = process._process.asked
+    assert before
+    process._read_line("SIGUSR1[soft,auth-failure] received, process restarting", None)
+    assert process._process.asked == before + 1 and process._refused == 1
+    assert process._reason == engine.REFUSED
