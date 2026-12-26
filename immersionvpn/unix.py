@@ -190,13 +190,14 @@ table inet {TABLE} {{
 
 
 def pf_rules(servers: list[str], adapter: str, nearby: Iterable[str], ipv6: str) -> str:
-    """The first of these that fits decides, because all are "quick"."""
-    vpn = f"pass quick on {adapter} all\n" if adapter else ""
+    """The first of these that fits decides, because all are "quick". Without "no state", pf
+    would let only new connections pass, and cut off the VPN, whose own exists already."""
+    vpn = f"pass quick on {adapter} all no state\n" if adapter else ""
     return f"""\
-pass quick on lo0 all
-{vpn}pass out quick inet from any to {_set(servers)}
+pass quick on lo0 all no state
+{vpn}pass out quick inet from any to {_set(servers)} no state
 block return out quick proto {{ tcp, udp }} from any to any port {{ 53, 853 }}
-pass out quick inet from any to {_set(nearby)}
+pass out quick inet from any to {_set(nearby)} no state
 block return out quick inet6 from any to {ipv6}
 block return out quick inet all
 """

@@ -101,7 +101,8 @@ def test_the_kill_switch_of_the_mac(mac):
     killswitch.block([SERVER], TUNNEL)
     rules = next(words[-1] for words in mac.asked if words[:2] == ("pfctl", "-a"))
     lines = rules.splitlines()
-    assert lines[1] == "pass quick on utun4 all" and all(" quick " in line for line in lines)
+    assert lines[1] == "pass quick on utun4 all no state" and all(" quick " in line for line in lines)
+    assert all(line.endswith("no state") for line in lines if line.startswith("pass"))
     assert lines[-1] == "block return out quick inet all"
     killswitch.block([SERVER], TUNNEL)
     assert sum(words[1] == "-E" for words in mac.asked if words[0] == "pfctl") == 1

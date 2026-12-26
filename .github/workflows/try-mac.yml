@@ -1,0 +1,35 @@
+name: Temporary Mac trial
+on:
+  push:
+    branches: [mac-linux]
+permissions: {contents: read, actions: read}
+jobs:
+  try:
+    strategy: {fail-fast: false, matrix: {include: [{kind: apple, runner: macos-15}, {kind: intel, runner: macos-15-intel}]}}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.13"}
+      - uses: actions/cache@v6
+        with: {path: "build/openvpn*", key: "openvpn-${{ matrix.kind }}-${{ hashFiles('packaging/mac.sh') }}"}
+      - run: python -m pip install -q -e .
+      - name: The built app
+        continue-on-error: true
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          gh run download 51872311504 -n mac-${{ matrix.kind }} -D got
+          hdiutil attach -quiet -mountpoint /tmp/disk got/*.dmg
+          cp -R "/tmp/disk/Immersion VPN.app" /tmp/ ; open "/tmp/Immersion VPN.app"; sleep 70
+          screencapture -x screen.png
+          cat ~/Library/Application\ Support/ImmersionVPN/app.log | tail -40
+          pkill -f "Immersion VPN.app" || true
+      - uses: actions/upload-artifact@v7
+        with: {name: "screen-${{ matrix.kind }}", path: screen.png}
+      - name: Leaks
+        continue-on-error: true
+        run: sudo -E env "PATH=$PATH" "OPENVPN_BIN=$PWD/build/openvpn" python .github/try.py
+      - name: Everything
+        continue-on-error: true
+        run: sudo -E env "PATH=$PATH" "OPENVPN_BIN=$PWD/build/openvpn" python tools/check_connecting.py
