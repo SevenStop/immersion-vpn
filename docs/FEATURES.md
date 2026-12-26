@@ -46,7 +46,7 @@ your phone* panel proposed in PLATFORMS.md would cover.
 | Give up on a server after a while | `connect_seconds` | Yes | Untested | Yes | Planned | No |
 | Prevent leaks through IPv6 and name lookups | `leak_protection`, `dns` | Yes | Untested | Yes | Planned | No |
 | Kill switch | `kill_switch` | Yes | Untested | Yes | System | No |
-| Choose which apps use the VPN | `split_mode`, `split_apps` | Untested | No | Later | Later | No |
+| Choose which apps use the VPN | `split_mode`, `split_apps` | Yes | No | Later | Later | No |
 | Icon beside the clock; closing only hides the window | `keep_in_tray`, `tray_explained` | Yes | Untested | Yes | System | No |
 | Start together with the computer | `start_with_system` | Yes | Untested | Yes | System | No |
 
@@ -108,7 +108,7 @@ another version has in common with this one.
 | `filters.py`, `countries.py`, `i18n.py` | Yes | Filtering, country names, translations |
 | `storage.py`, `backup.py`, `problems.py` | Yes | Saved data, settings on several computers, reports |
 | `engine.py`, `wireguard.py`, `programs.py` | Partly | Running and installing the real VPN programs |
-| `helper.py`, `rights.py`, `killswitch.py`, `splittunnel.py`, `layers.py`, `unix.py`, `system.py` | No | What each system does in its own way |
+| `helper.py`, `rights.py`, `killswitch.py`, `splittunnel.py`, `layers.py`, `routes.py`, `unix.py`, `system.py` | No | What each system does in its own way |
 | `updates.py`, `tor.py` | Partly | New versions; the browser through Tor |
 | `window.py`, `choosing.py`, `connecting.py`, `updating.py`, `background.py`, `tray.py` | Desktop | Deciding what happens when |
 | `simple.py`, `advanced.py`, `dialogs.py`, `widgets.py`, `theme.py` | Desktop | What you see |

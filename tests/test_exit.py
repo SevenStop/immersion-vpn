@@ -24,8 +24,9 @@ app.main()
 
 
 def test_a_download_does_not_keep_the_closed_app_running(tmp_path):
-    folder = tmp_path / ("ImmersionVPN" if sys.platform == "win32" else "immersionvpn")
-    folder.mkdir()
+    folder = tmp_path / {"win32": "ImmersionVPN", "darwin": "Library/Application Support/ImmersionVPN"
+                         }.get(sys.platform, "immersionvpn")
+    folder.mkdir(parents=True)
     (folder / "settings.json").write_text('{"notice_accepted": true}')
     started = time.monotonic()
     done = subprocess.run(

@@ -97,9 +97,6 @@ jobs:
       - if: steps.openvpn.outputs.cache-hit != 'true'
         run: packaging/mac.sh openvpn
       - run: python -m pip install -e ".[dev]" pillow
-      - run: python -m pytest
-        env:
-          QT_QPA_PLATFORM: offscreen
       - run: packaging/mac.sh app
       - name: The built app starts
         run: |
@@ -118,6 +115,9 @@ jobs:
       - name: Try a real connection  # The servers are other people's, and may be away.
         continue-on-error: true
         run: sudo -E env "PATH=$PATH" "OPENVPN_BIN=$PWD/build/openvpn" python tools/check_connecting.py
+      - run: python -m pytest  # Last, so that one run shows everything: Macs are slow to get.
+        env:
+          QT_QPA_PLATFORM: offscreen
 
   # A tag such as v0.10.0 publishes a release. The app installs updates from it, by these
   # file names and by the SHA-256 that GitHub lists for each file.

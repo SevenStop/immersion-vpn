@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from immersionvpn import killswitch, layers
+from immersionvpn import killswitch, layers, routes, system
 
 
 def covered(ranges):
@@ -212,3 +212,23 @@ def test_an_address_this_computer_does_not_have_cannot_leak():
 def test_the_uninstaller_removes_the_same_rules():
     script = (Path(__file__).parent.parent / "packaging" / "installer.iss").read_text("utf-8")
     assert all(f'name=""{rule}""' in script for rule in killswitch.RULES)
+
+
+def test_only_our_leftover_routes_on_unused_adapters_are_removed():
+    def route(adapter, target, gateway="10.1.1.1", protocol=3):
+        return routes.Route(adapter, target, gateway, protocol)
+
+    ours = [route(4, "0.0.0.0/1"), route(4, "0.0.0.0/0"), route(4, "2000::/4", "fe80::8"),
+            route(7, "9.9.9.9/32")]
+    others = [route(7, "0.0.0.0/0"), route(7, "0.0.0.0/1"), route(4, "10.8.0.0/16"),
+              route(4, "0.0.0.0/1", "0.0.0.0"), route(4, "0.0.0.0/0", protocol=2),
+              route(7, "9.9.9.8/32")]
+    assert routes.old(ours + others, {4}, "9.9.9.9") == ours
+
+
+@pytest.mark.skipif(not system.WINDOWS, reason="Windows only")
+def test_windows_own_routes_can_be_read():
+    found = routes.current()
+    assert any(route.target == "127.0.0.0/8" for route in found)
+    assert all(len(route.raw) == 104 for route in found)
+    assert isinstance(routes.idle_adapters(), set)

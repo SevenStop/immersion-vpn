@@ -218,6 +218,8 @@ def test_chosen_apps_are_split_and_let_go(monkeypatch):
     monkeypatch.setattr(engine, "VpnProcess", Process)
     monkeypatch.setattr(engine, "find_openvpn", lambda: "openvpn")
     monkeypatch.setattr(splittunnel, "SplitTunnel", Split)
+    cleaned = []
+    monkeypatch.setattr(helper.routes, "clean", cleaned.append)
     monkeypatch.setattr(killswitch, "local_address", lambda: "192.168.1.5")
     for name in ("block", "remove"):
         monkeypatch.setattr(killswitch, name, lambda *a: None)
@@ -227,6 +229,7 @@ def test_chosen_apps_are_split_and_let_go(monkeypatch):
     app = "C:\\App\\app.exe"
     tasks.connect(1, server, mode="only", apps=[app])
     assert "redirect-gateway def1" not in processes[0].text and "vpn_gateway 9000" in processes[0].text
+    assert cleaned == ["198.51.100.1"]
     processes[0].state(engine.CONNECTED, "")
     assert done == [("only", (app,), "192.168.1.5", "10.8.0.6", "198.51.100.1")]
     assert told[-1]["address"] == "10.8.0.6" and told[-1]["message"] == ""

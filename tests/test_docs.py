@@ -28,7 +28,7 @@ def test_every_feature_has_a_mark_for_every_system():
     assert len(listed) > 30
     for row in listed:
         assert len(row) == 7 and set(row[2:]) <= MARKS, row[0]
-        assert row[2] in ("Yes", "Untested"), row[0]  # Nothing is listed that Windows does not have.
+        assert row[2] == "Yes", row[0]  # Nothing is listed that Windows does not have.
     names = [row[0] for row in listed]
     assert len(set(names)) == len(names)
 

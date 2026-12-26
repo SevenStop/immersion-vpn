@@ -28,7 +28,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import engine, killswitch, programs, splittunnel, system, unix, wireguard
+from . import engine, killswitch, programs, routes, splittunnel, system, unix, wireguard
 from .config import DEFAULT_DNS, ConfigError, build_config, build_wireguard, from_plain
 
 log = logging.getLogger(__name__)
@@ -96,6 +96,8 @@ class Tasks:
             if self._process:
                 self._process.stop(wait=12)
             self._end_split()
+            if system.WINDOWS:
+                routes.clean(config.host)
             home = "" if not mode else self._address()
             unnamed = False  # Whether names would be looked up outside the VPN.
 

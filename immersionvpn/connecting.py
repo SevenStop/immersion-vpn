@@ -49,6 +49,10 @@ class Connecting:
         return True
 
     def show_missing(self, program: programs.Program, then: Server | None = None) -> None:
+        if system.MAC and program is programs.WIREGUARD:  # Installing it would not help.
+            self.say(APP_NAME, tr("Connecting with a WireGuard profile is not possible on a Mac yet. "
+                                  "You can test it here, and connect with WireGuard's own app."))
+            return
         box = QMessageBox(self)
         box.setWindowTitle(tr("{name} is needed", name=program.name))
         box.setIconPixmap(QIcon(system.asset("openvpnwarning.png")).pixmap(QSize(72, 72)))

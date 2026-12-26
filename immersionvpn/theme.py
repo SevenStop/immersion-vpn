@@ -45,8 +45,14 @@ DARK = Colors(
 
 # Arial everywhere, then the font that suits each language's own characters.
 _FONTS = {
+    "ja": "Hiragino Sans", "ko": "Apple SD Gothic Neo", "zh_CN": "PingFang SC",
+    "zh_TW": "PingFang TC",
+} if system.MAC else {
     "ja": "Yu Gothic UI", "ko": "Malgun Gothic", "zh_CN": "Microsoft YaHei UI",
     "zh_TW": "Microsoft JhengHei UI",
+} if system.WINDOWS else {
+    "ja": "Noto Sans CJK JP", "ko": "Noto Sans CJK KR", "zh_CN": "Noto Sans CJK SC",
+    "zh_TW": "Noto Sans CJK TC",
 }
 
 current = LIGHT
@@ -79,7 +85,7 @@ def apply(app: QApplication, choice: str) -> None:
     font = QFont()
     own = _FONTS.get(i18n.language())
     font.setFamilies(["Arial", *([own] if own else []), *_FONTS.values()])
-    font.setPointSize(10)
+    font.setPointSize(13 if system.MAC else 10)  # The same size: a Mac's points are smaller.
     # Windows gives some kinds of widgets a font of their own.
     for kind in (None, "QAbstractItemView", "QHeaderView", "QMenu", "QMessageBox", "QTipLabel"):
         app.setFont(font, kind)

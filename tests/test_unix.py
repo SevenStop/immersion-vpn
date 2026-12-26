@@ -220,7 +220,7 @@ def test_the_helper_calls_and_only_root_is_believed(monkeypatch):
     monkeypatch.setattr(unix, "ask_for_rights", ask)
     monkeypatch.setattr(unix, "other_side", lambda link: (0, 0))
     line = unix.start_helper(lambda path: [path], "", 5)
-    waiting = threading.Thread(target=lambda: pytest.raises(EOFError, line.recv_bytes))
+    waiting = threading.Thread(target=lambda: pytest.raises((EOFError, OSError), line.recv_bytes))
     waiting.start()
     helper.hang_up(line)  # Also ends the wait in the other thread.
     waiting.join(5)

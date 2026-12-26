@@ -80,7 +80,7 @@ try:
     check("names are looked up inside", "8.8.8.8" in names, "" if "8.8.8.8" in names else names[:600])
     check("IPv6 has no way out", not curl("-6", "https://api6.ipify.org"))
     check("the check for leaks can see one", killswitch.leaks(ours))
-    tasks.block([server], tunnel)
+    tasks.block([s.config.host for s in listed[:12]], tunnel)  # Any of them may take over.
     check("the kill switch leaves the VPN alone", seen() == "vpn")
     check("nothing gets around the VPN", not killswitch.leaks(ours))
     subprocess.run(["pkill", "-9", "-f", "openvpn.*--config stdin"])

@@ -71,13 +71,14 @@ profiles, and choosing which apps use the VPN is for Windows only.
 
 ## Choose which apps use the VPN
 
-**Windows only, and still being tested: it may not work on your computer yet.** An option for advanced
-users, in *Settings → Apps*. Either everything uses the VPN except the apps
+Windows only. An option for advanced users, in *Settings → Apps*. Either everything uses the VPN except the apps
 you list, or only those apps do: watch in one browser, for example, while games and downloads
 keep your normal connection. It needs a driver, which is installed when you turn this on, or by the
 installer if you tick it there. It is the
 [open-source driver of Mullvad VPN](https://github.com/mullvad/win-split-tunnel), signed by them; this app is
-not affiliated with Mullvad. If Mullvad's own app is installed, this option cannot be used.
+not affiliated with Mullvad. If Mullvad's own app is installed, this option cannot be used. If the
+connection drops and the kill switch blocks the internet, apps that go around the VPN stay online, but may not find
+new websites until you are connected again.
 
 ## Your settings on several computers
 
@@ -257,6 +258,7 @@ GitHub builds all of them for every change, and publishes them for a tag such as
 | `killswitch.py` | The firewall rule that blocks the internet outside the VPN |
 | `splittunnel.py` | Choosing which apps use the VPN |
 | `layers.py` | The kill switch while chosen apps go around the VPN |
+| `routes.py` | Removing what a crashed OpenVPN left behind on Windows |
 | `unix.py` | How Linux and Mac do what needs administrator rights |
 | `updates.py`, `updating.py` | Finding and installing a newer version |
 | `window.py` with `choosing.py`, `connecting.py`, `background.py` | Decides what happens when |

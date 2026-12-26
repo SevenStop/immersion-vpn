@@ -10,8 +10,8 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QLabel, QMessageBox
 
 from immersionvpn import (
-    advanced, dialogs, engine, i18n, netcheck, netflix, services, sources, theme, tor, window,
-    wireguard,
+    advanced, dialogs, engine, i18n, netcheck, netflix, programs, services, sources, system, theme,
+    tor, window, wireguard,
 )
 from immersionvpn.config import parse_wireguard
 from immersionvpn.dialogs import SettingsDialog
@@ -696,6 +696,8 @@ def test_wireguard_is_only_used_if_installed(win, servers, monkeypatch):
     server = dataclasses.replace(servers[0], config=config, source="own")
     asked = []
     monkeypatch.setattr(wireguard, "find_wireguard", lambda: None)
+    monkeypatch.setattr(programs, "installable", lambda: True)
+    monkeypatch.setattr(system, "MAC", False)
     installed = []
     monkeypatch.setattr(QMessageBox, "exec", lambda box: asked.append(box.text()) or [
         b for b in box.buttons() if b.text() == "Install it now"][0].click())
@@ -885,3 +887,12 @@ def test_saving_a_profile_with_secrets_asks_first(win, servers, monkeypatch):
     monkeypatch.setattr(QMessageBox, "warning", lambda *a: QMessageBox.StandardButton.Save)
     win._export_profile(mine)
     assert len(saved) == 2
+
+
+def test_a_wireguard_profile_on_a_mac_is_explained(win, servers, monkeypatch):
+    told = []
+    monkeypatch.setattr(system, "MAC", True)
+    monkeypatch.setattr(wireguard, "find_wireguard", lambda: None)
+    monkeypatch.setattr(win, "say", lambda title, text: told.append(text))
+    win.connect_to(dataclasses.replace(servers[0], config=parse_wireguard(WG), source="own"))
+    assert "Mac" in told[0] and win._process is None

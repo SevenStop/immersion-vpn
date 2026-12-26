@@ -362,7 +362,8 @@
     "The permission that connecting needs was not given. Try again and enter your password.": "L’autorisation nécessaire à la connexion n’a pas été accordée. Réessayez et saisissez votre mot de passe.",
     "{app} needs your password to connect.": "{app} a besoin de votre mot de passe pour se connecter.",
     "DNS leak protection could not be turned on.": "La protection contre les fuites DNS n’a pas pu être activée.",
-    "Your traffic could not be sent through the VPN.": "Votre trafic n’a pas pu passer par le VPN."
+    "Your traffic could not be sent through the VPN.": "Votre trafic n’a pas pu passer par le VPN.",
+    "Connecting with a WireGuard profile is not possible on a Mac yet. You can test it here, and connect with WireGuard's own app.": "Sur un Mac, il n'est pas encore possible de se connecter avec un profil WireGuard. Vous pouvez le tester ici et vous connecter avec l'application de WireGuard."
   },
   "countries": {
     "AE": "Émirats arabes unis",

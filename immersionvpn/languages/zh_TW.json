@@ -362,7 +362,8 @@
     "The permission that connecting needs was not given. Try again and enter your password.": "未取得連線所需的權限。請重試並輸入您的密碼。",
     "{app} needs your password to connect.": "{app} 需要您的密碼才能連線。",
     "DNS leak protection could not be turned on.": "無法開啟 DNS 洩漏保護。",
-    "Your traffic could not be sent through the VPN.": "無法讓您的流量通過 VPN 傳輸。"
+    "Your traffic could not be sent through the VPN.": "無法讓您的流量通過 VPN 傳輸。",
+    "Connecting with a WireGuard profile is not possible on a Mac yet. You can test it here, and connect with WireGuard's own app.": "在 Mac 上暫時無法使用 WireGuard 設定檔連線。您可以在這裡測試，然後用 WireGuard 官方應用程式連線。"
   },
   "countries": {
     "AE": "阿拉伯聯合大公國",

@@ -362,7 +362,8 @@
     "The permission that connecting needs was not given. Try again and enter your password.": "接続に必要な許可が得られませんでした。もう一度試して、パスワードを入力してください。",
     "{app} needs your password to connect.": "接続するには、{app} にパスワードが必要です。",
     "DNS leak protection could not be turned on.": "DNS漏れ防止を有効にできませんでした。",
-    "Your traffic could not be sent through the VPN.": "通信をVPN経由で送れませんでした。"
+    "Your traffic could not be sent through the VPN.": "通信をVPN経由で送れませんでした。",
+    "Connecting with a WireGuard profile is not possible on a Mac yet. You can test it here, and connect with WireGuard's own app.": "Macでは、WireGuardのプロファイルを使った接続にはまだ対応していません。ここでテストし、WireGuardの公式アプリで接続できます。"
   },
   "countries": {
     "AE": "アラブ首長国連邦",
