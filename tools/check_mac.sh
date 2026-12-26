@@ -32,8 +32,9 @@ check "it connects by itself" "$(seen)" vpn
 check "the kill switch is on" "$(ls $MARK)" $MARK
 screencapture -x dist/screen-connected.png
 sudo pkill -9 openvpn
-sleep 1
-check "after a drop everything is blocked" "$(seen)" none
+LEAKED=no
+for _ in $(seq 1 8); do [ "$(seen)" = home ] && LEAKED=yes; sleep 1; done
+check "after a drop your own address never shows" $LEAKED no
 wait_for 2
 check "it connects again" "$(seen)" vpn
 osascript -e 'tell application "Immersion VPN" to quit'

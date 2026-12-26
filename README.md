@@ -66,7 +66,7 @@ The files are not signed, so your computer may warn you:
   Close the message, open *System Settings → Privacy & Security*, scroll down and choose *Open Anyway*.
   This is needed once for each new version.
 
-The Mac version is new and has not been used by many people yet. It cannot connect with WireGuard
+The Mac version is new, and has only been tried on GitHub's Macs so far. It cannot connect with WireGuard
 profiles, and choosing which apps use the VPN is for Windows only.
 
 ## Choose which apps use the VPN
@@ -276,7 +276,8 @@ in the same change; a test checks it.
 
 `tools/check_services.py` asks every streaming service from where it runs, and GitHub does that every
 Monday, because the services change their websites without notice.
-`tools/check_connecting.py` makes a real connection on Linux or Mac, and tries the kill switch. `tools/winget.py <version>` writes the
+`tools/check_connecting.py` makes a real connection on Linux or Mac, and tries the kill switch.
+`tools/check_mac.sh` does the same with the built Mac app, on GitHub only. `tools/winget.py <version>` writes the
 files for [winget](https://github.com/microsoft/winget-pkgs) from a published release.
 
 ## License

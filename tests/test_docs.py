@@ -8,7 +8,7 @@ from immersionvpn import storage
 ROOT = Path(__file__).parent.parent
 TEXT = (ROOT / "docs" / "FEATURES.md").read_text("utf-8")
 FEATURES, CODE = TEXT.split("## Where it is in the code")
-MARKS = {"Yes", "Untested", "Planned", "Later", "System", "No"}
+MARKS = {"Yes", "Planned", "Later", "System", "No"}
 
 
 def rows(text):

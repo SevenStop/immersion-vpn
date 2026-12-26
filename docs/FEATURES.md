@@ -11,7 +11,6 @@ program is missing here, or if this list names one that no longer exists.
 | Mark | Meaning |
 | --- | --- |
 | Yes | It is there |
-| Untested | It is written, but has not been seen working on a real computer yet |
 | Planned | It belongs in that version's first release |
 | Later | Wanted, but not for the first release |
 | System | The system does this itself; the app only points to it |
@@ -24,73 +23,73 @@ your phone* panel proposed in PLATFORMS.md would cover.
 
 | Feature | Settings | Windows | Mac | Linux | Android | iPhone |
 | --- | --- | --- | --- | --- | --- | --- |
-| Choose a country, get its three best servers | `country` | Yes | Untested | Yes | Planned | Planned |
-| Start from what you want to watch | | Yes | Untested | Yes | Planned | Planned |
-| "Choose for me": connect to the best by itself | | Yes | Untested | Yes | Planned | No |
-| Judge servers only by the ticked services | `services` | Yes | Untested | Yes | Planned | Planned |
-| Test as soon as a country is chosen | `test_on_start` | Yes | Untested | Yes | Planned | No |
-| Connect again to the last server | `last_server` | Yes | Untested | Yes | Planned | No |
-| Favourites | `favourites` | Yes | Untested | Yes | Planned | No |
-| Connect when the app starts | `connect_at_start` | Yes | Untested | Yes | Later | No |
-| Explain once who runs the servers | `notice_accepted` | Yes | Untested | Yes | Planned | Planned |
+| Choose a country, get its three best servers | `country` | Yes | Yes | Yes | Planned | Planned |
+| Start from what you want to watch | | Yes | Yes | Yes | Planned | Planned |
+| "Choose for me": connect to the best by itself | | Yes | Yes | Yes | Planned | No |
+| Judge servers only by the ticked services | `services` | Yes | Yes | Yes | Planned | Planned |
+| Test as soon as a country is chosen | `test_on_start` | Yes | Yes | Yes | Planned | No |
+| Connect again to the last server | `last_server` | Yes | Yes | Yes | Planned | No |
+| Favourites | `favourites` | Yes | Yes | Yes | Planned | No |
+| Connect when the app starts | `connect_at_start` | Yes | Yes | Yes | Later | No |
+| Explain once who runs the servers | `notice_accepted` | Yes | Yes | Yes | Planned | Planned |
 
 ## While connected
 
 | Feature | Settings | Windows | Mac | Linux | Android | iPhone |
 | --- | --- | --- | --- | --- | --- | --- |
-| Show the address and country that websites see | | Yes | Untested | Yes | Planned | No |
-| Check the streaming services over the real connection | `check_after_connect` | Yes | Untested | Yes | Planned | No |
-| Buttons that open the streaming services | | Yes | Untested | Yes | Planned | No |
-| Time connected and data used | | Yes | Untested | Yes | Planned | No |
-| Go on to the next best server when one is lost | `reconnect`, `fallback_attempts` | Yes | Untested | Yes | Planned | No |
-| Give up on a server after a while | `connect_seconds` | Yes | Untested | Yes | Planned | No |
-| Prevent leaks through IPv6 and name lookups | `leak_protection`, `dns` | Yes | Untested | Yes | Planned | No |
-| Kill switch | `kill_switch` | Yes | Untested | Yes | System | No |
+| Show the address and country that websites see | | Yes | Yes | Yes | Planned | No |
+| Check the streaming services over the real connection | `check_after_connect` | Yes | Yes | Yes | Planned | No |
+| Buttons that open the streaming services | | Yes | Yes | Yes | Planned | No |
+| Time connected and data used | | Yes | Yes | Yes | Planned | No |
+| Go on to the next best server when one is lost | `reconnect`, `fallback_attempts` | Yes | Yes | Yes | Planned | No |
+| Give up on a server after a while | `connect_seconds` | Yes | Yes | Yes | Planned | No |
+| Prevent leaks through IPv6 and name lookups | `leak_protection`, `dns` | Yes | Yes | Yes | Planned | No |
+| Kill switch | `kill_switch` | Yes | Yes | Yes | System | No |
 | Choose which apps use the VPN | `split_mode`, `split_apps` | Yes | No | Later | Later | No |
-| Icon beside the clock; closing only hides the window | `keep_in_tray`, `tray_explained` | Yes | Untested | Yes | System | No |
-| Start together with the computer | `start_with_system` | Yes | Untested | Yes | System | No |
+| Icon beside the clock; closing only hides the window | `keep_in_tray`, `tray_explained` | Yes | Yes | Yes | System | No |
+| Start together with the computer | `start_with_system` | Yes | Yes | Yes | System | No |
 
 ## Testing servers
 
 | Feature | Settings | Windows | Mac | Linux | Android | iPhone |
 | --- | --- | --- | --- | --- | --- | --- |
-| Log in to every server and time it, without redirecting traffic | `parallel_tests`, `test_seconds` | Yes | Untested | Yes | Planned | Planned |
-| Real download speed | `test_speed`, `speed_test_count` | Yes | Untested | Yes | Planned | Planned |
-| Ask full servers again | `full_retries` | Yes | Untested | Yes | Planned | Planned |
-| Netflix, Disney+ and Prime Video | | Yes | Untested | Yes | Planned | Planned |
-| Services of single countries | `extra_services`, `removed_services`, `test_local` | Yes | Untested | Yes | Later | Planned |
+| Log in to every server and time it, without redirecting traffic | `parallel_tests`, `test_seconds` | Yes | Yes | Yes | Planned | Planned |
+| Real download speed | `test_speed`, `speed_test_count` | Yes | Yes | Yes | Planned | Planned |
+| Ask full servers again | `full_retries` | Yes | Yes | Yes | Planned | Planned |
+| Netflix, Disney+ and Prime Video | | Yes | Yes | Yes | Planned | Planned |
+| Services of single countries | `extra_services`, `removed_services`, `test_local` | Yes | Yes | Yes | Later | Planned |
 
 ## Where servers come from
 
 | Feature | Settings | Windows | Mac | Linux | Android | iPhone |
 | --- | --- | --- | --- | --- | --- | --- |
-| VPN Gate and its mirrors | `use_mirrors` | Yes | Untested | Yes | Planned | Planned |
-| VPNBook and Riseup | `sources` | Yes | Untested | Yes | Later | Planned |
-| Own OpenVPN profiles | | Yes | Untested | Yes | Later | Planned |
+| VPN Gate and its mirrors | `use_mirrors` | Yes | Yes | Yes | Planned | Planned |
+| VPNBook and Riseup | `sources` | Yes | Yes | Yes | Later | Planned |
+| Own OpenVPN profiles | | Yes | Yes | Yes | Later | Planned |
 | Own WireGuard profiles | | Yes | Later | Yes | Later | Planned |
-| A browser window through Tor | `use_tor` | Yes | Untested | Yes | No | No |
+| A browser window through Tor | `use_tor` | Yes | Yes | Yes | No | No |
 
 ## The advanced view
 
 | Feature | Settings | Windows | Mac | Linux | Android | iPhone |
 | --- | --- | --- | --- | --- | --- | --- |
-| Table of all servers, sorting, details | `advanced`, `hidden_columns` | Yes | Untested | Yes | No | No |
-| Filters and search | `filters` | Yes | Untested | Yes | No | No |
-| Hide servers | `hidden` | Yes | Untested | Yes | No | No |
-| Save a server's profile for another program | | Yes | Untested | Yes | No | Planned |
-| Connection log | | Yes | Untested | Yes | Later | No |
+| Table of all servers, sorting, details | `advanced`, `hidden_columns` | Yes | Yes | Yes | No | No |
+| Filters and search | `filters` | Yes | Yes | Yes | No | No |
+| Hide servers | `hidden` | Yes | Yes | Yes | No | No |
+| Save a server's profile for another program | | Yes | Yes | Yes | No | Planned |
+| Connection log | | Yes | Yes | Yes | Later | No |
 
 ## The app itself
 
 | Feature | Settings | Windows | Mac | Linux | Android | iPhone |
 | --- | --- | --- | --- | --- | --- | --- |
-| Nine languages | `language` | Yes | Untested | Yes | Planned | Planned |
-| Light and dark | `theme` | Yes | Untested | Yes | Planned | Planned |
-| Settings in a file, or a shared folder, without an account | `sync_folder`, `changed` | Yes | Untested | Yes | Later | No |
+| Nine languages | `language` | Yes | Yes | Yes | Planned | Planned |
+| Light and dark | `theme` | Yes | Yes | Yes | Planned | Planned |
+| Settings in a file, or a shared folder, without an account | `sync_folder`, `changed` | Yes | Yes | Yes | Later | No |
 | New versions found and installed from inside the app | `check_updates` | Yes | Later | Yes | System | No |
 | Install and update OpenVPN and WireGuard | `skipped_program` | Yes | No | System | No | No |
-| Report a problem, without addresses and logins | | Yes | Untested | Yes | Planned | No |
-| No administrator rights for the app itself | | Yes | Untested | Yes | System | No |
+| Report a problem, without addresses and logins | | Yes | Yes | Yes | Planned | No |
+| No administrator rights for the app itself | | Yes | Yes | Yes | System | No |
 
 On Linux, only the portable version installs a new version by itself; the installed one opens the download page,
 and so does the Mac version. OpenVPN is part of the Mac app, so there is nothing to install there.

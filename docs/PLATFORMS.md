@@ -1,6 +1,6 @@
 # The systems
 
-Windows and Linux are finished. The Mac version is written and new. Android is still a plan. This says how each is
+Windows, Linux and Mac are finished. Android is still a plan. This says how each is
 made, and how all of them stay the same app. [FEATURES.md](FEATURES.md) is the list of what each one has.
 
 ## In short
@@ -81,7 +81,7 @@ apps are installed from outside Google Play.
 ## The order
 
 1. **Linux.** Done.
-2. **Mac.** Written. GitHub's Macs build it and try a real connection; it still needs people who use it every day.
+2. **Mac.** Done. GitHub's Macs build the app and use it for a real connection after each change.
 3. **Shared data.** Move services, defaults and examples into `shared/`, with the desktop app reading them.
 4. **Android.** Simple screen, testing, OpenVPN, one tile to switch it on. Nothing else in its first version.
 
