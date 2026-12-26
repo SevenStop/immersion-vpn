@@ -10,7 +10,7 @@ import socket
 import time
 
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QMessageBox, QProgressDialog, QPushButton, QWidget
-from PyQt6.QtCore import QSize, Qt, QUrl
+from PyQt6.QtCore import QSize, Qt, QTimer, QUrl
 from PyQt6.QtGui import QDesktopServices, QIcon
 
 from . import (
@@ -27,6 +27,7 @@ from .widgets import color, label
 log = logging.getLogger(__name__)
 
 QUICK_SECONDS = 20  # For a server that does not answer, while other good ones are waiting.
+SILENT_SECONDS = 10  # Until a server through which nothing came is asked again.
 HOME_LIFETIME = 5 * 60  # For so long the computer's normal address is taken to be the same.
 
 
@@ -235,7 +236,6 @@ class Connecting:
         self.verified = self.checked = False
         if state in engine.ACTIVE:
             if state == engine.CONNECTED:
-                self._fallbacks = []
                 self.apps_problem = message
                 self.since = self.since or time.monotonic()
                 self._verify(attempt)
@@ -244,11 +244,11 @@ class Connecting:
             self.refresh()
             return
         self._process = None
-        if state == engine.DISCONNECTED and self.blocking:  # The user chose to end it.
-            self.unblock()
-        if state == engine.FAILED and self._fallbacks:
+        if self._fallbacks:  # None are left once the user ends it, or it works.
             self._connect(self._fallbacks.pop(0))
             return
+        if state == engine.DISCONNECTED and self.blocking:  # The user chose to end it.
+            self.unblock()
         if state == engine.FAILED:
             refused = message == engine.REFUSED and self.connected_server.config.needs_login
             self.problem = "The server did not accept the user name or password." if refused \
@@ -293,6 +293,13 @@ class Connecting:
         def found(address) -> None:
             if attempt != self._attempt or self.state != engine.CONNECTED:
                 return
+            if not address and self._fallbacks:  # It let us in, but nothing comes through.
+                self._log_line("--- No internet through this server; trying the next one ---")
+                self._process.stop()
+                return
+            if not address:  # Some only need a while, so that is not the last word.
+                QTimer.singleShot(int(SILENT_SECONDS * 1000), lambda: self._verify(attempt))
+            self._fallbacks = []
             self.address, self.checked = address, True
             if address and self.home_address:
                 self.verified = address.ip != self.home_address.ip
@@ -308,7 +315,9 @@ class Connecting:
                     self.check_services()
             self.refresh()
 
-        Background(lambda _: netcheck.current_address(), found, lambda error: found(None))
+        if attempt == self._attempt and self.state == engine.CONNECTED and not self._closing:
+            Background(lambda _: netcheck.current_address(5 if self._fallbacks else 8), found,
+                       lambda error: found(None))
 
     def _remember_server(self) -> None:
         settings = self.storage.settings

@@ -58,6 +58,7 @@ def mac(linux, monkeypatch):
         f"en0: flags=8863<UP>\n\tether aa:bb\n\tinet {HOME} netmask 0xffffff00\n"
         f"utun4: flags=8051<UP>\n\tinet {TUNNEL} --> 10.211.1.10 netmask 0xffffffff\n")
     linux.answers["pfctl", "-E"] = "pf enabled\nToken : 1234567\n"
+    linux.answers["pfctl", "-s"] = 'Status: Enabled for 0 days\nanchor "com.apple/*" all\n'
     return linux
 
 
@@ -108,6 +109,14 @@ def test_the_kill_switch_of_the_mac(mac):
     assert sum(words[1] == "-E" for words in mac.asked if words[0] == "pfctl") == 1
     killswitch.remove()
     assert ("pfctl", "-X", "1234567", "") in mac.asked and not killswitch.exists()
+
+
+@pytest.mark.parametrize("said", ["Status: Disabled\nanchor \"com.apple/*\" all", "Status: Enabled"])
+def test_a_firewall_of_the_mac_that_ignores_our_rules_is_noticed(mac, said):
+    mac.answers["pfctl", "-s"] = said
+    with pytest.raises(killswitch.KillSwitchError):
+        killswitch.block([SERVER], TUNNEL)
+    assert not killswitch.exists()
 
 
 def test_names_on_a_mac_are_looked_up_as_before_afterwards(mac):

@@ -92,6 +92,7 @@ class MainWindow(Choosing, Connecting, Updating, QMainWindow):
         self._choosing = False  # Connect as soon as the best server is known.
         self._at_start = False  # Connect as soon as there are servers.
         self._loading = False
+        self.started = False  # Not before the user has agreed to the first notice.
         self._closing = self._quitting = False
         self.release: updates.Release | None = None  # A newer version, if there is one.
         self.old_program = ""  # The version of OpenVPN, if it is out of date.
@@ -317,7 +318,7 @@ class MainWindow(Choosing, Connecting, Updating, QMainWindow):
         elif self.problem:
             message = tr(self.problem)
         elif not self.servers:
-            message = (tr("Loading servers…") if self._loading else
+            message = (tr("Loading servers…") if self._loading or not self.started else
                        tr("The server list could not be loaded. Check your internet connection."))
         elif not code:
             message = tr("Choose a country. Its servers are then tested for you.")

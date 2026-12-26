@@ -4,11 +4,14 @@ import pytest
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
-from immersionvpn import engine, killswitch, netcheck, services, system, updates, window
+from immersionvpn import (
+    connecting, engine, killswitch, netcheck, services, system, updates, window,
+)
 
 
 from desk import (  # noqa: F401
-    FakeProcess, app, choose, connect, connect_blocked, fake, firewall, offered, until, win,
+    FakeProcess, app, choose, connect, connect_blocked, fake, firewall, offered, run_test, until,
+    win,
 )
 
 
@@ -335,3 +338,43 @@ def test_updates_are_not_asked_for_when_turned_off(win, monkeypatch):
     win._check_at_start()
     QTest.qWait(50)
     assert not asked
+
+
+def test_a_server_that_stays_silent_is_left_for_the_next(win, monkeypatch):
+    monkeypatch.setattr(netcheck, "current_address", lambda *a: None)
+    run_test(win)
+    win.choose_for_me()
+    until(lambda: FakeProcess.made and FakeProcess.made[0].started)
+    first, waiting = win.connected_server, len(win._fallbacks)
+    assert waiting
+    FakeProcess.made[0].on_state(engine.CONNECTED, "")
+    until(lambda: len(FakeProcess.made) == 2 and FakeProcess.made[1].started)
+    assert win.connected_server != first and len(win._fallbacks) == waiting - 1
+    # Once one works, a later loss must not go back to this list.
+    monkeypatch.setattr(netcheck, "current_address",
+                        lambda *a: netcheck.PublicAddress("192.0.2.9", "JP"))
+    FakeProcess.made[1].on_state(engine.CONNECTED, "")
+    until(lambda: win.checked)
+    assert win._fallbacks == [] and win.state == engine.CONNECTED
+
+
+def test_a_silent_server_the_user_chose_is_asked_again(win, monkeypatch):
+    monkeypatch.setattr(connecting, "SILENT_SECONDS", 0.05)
+    monkeypatch.setattr(netcheck, "current_address", lambda *a: None)
+    connect(win).on_state(engine.CONNECTED, "")
+    until(lambda: win.checked)
+    assert "No internet" in win._connection_detail()[0] and len(FakeProcess.made) == 1
+    win.home_address = netcheck.PublicAddress("192.0.2.1", "US")
+    monkeypatch.setattr(netcheck, "current_address",
+                        lambda *a: netcheck.PublicAddress("192.0.2.9", "JP"))
+    until(lambda: win.verified)
+
+
+def test_the_user_can_end_it_while_a_silent_server_is_left(win, monkeypatch):
+    monkeypatch.setattr(netcheck, "current_address", lambda *a: None)
+    run_test(win)
+    win.choose_for_me()
+    until(lambda: FakeProcess.made and FakeProcess.made[0].started)
+    win.disconnect_vpn()
+    until(lambda: win._process is None)
+    assert len(FakeProcess.made) == 1

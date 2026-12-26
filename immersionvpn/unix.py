@@ -222,6 +222,11 @@ def block(servers: list[str], tunnel: str, nearby: Iterable[str], ipv6: str) -> 
         if done.returncode or not found:
             raise OSError("pf could not be turned on")
         MARK.write_text(found[1])
+    # Trying to get out proves nothing here: while connected, a Mac has no other way anyway.
+    # Some people have rules of their own, which leave ours out.
+    if "Status: Enabled" not in run("pfctl", "-s", "info").stdout \
+            or f'anchor "{ANCHOR.split("/")[0]}/*"' not in run("pfctl", "-s", "rules").stdout:
+        raise OSError("pf does not use our rules")
     run("pfctl", "-F", "states")  # Connections from before would otherwise be let through.
 
 

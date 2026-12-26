@@ -69,6 +69,7 @@ ours = killswitch.local_address()
 tasks, good = helper.Tasks(events.append), []
 listed = sorted(parse_feed(download_feed(timeout=60)), key=lambda s: (s.config.port != 443, -s.score))
 note(sys.platform, "with", engine.find_openvpn(), "and", len(listed), "servers")
+check("the check for leaks can see one", killswitch.leaks(ours))
 try:
     server, tunnel = connect(listed[:12])
     check("websites see the VPN", seen() == "vpn")
@@ -79,13 +80,13 @@ try:
             unix.run("resolvectl", "dns").stdout if unix.find("resolvectl") else "")
     check("names are looked up inside", "8.8.8.8" in names, "" if "8.8.8.8" in names else names[:600])
     check("IPv6 has no way out", not curl("-6", "https://api6.ipify.org"))
-    check("the check for leaks can see one", killswitch.leaks(ours))
     tasks.block([s.config.host for s in listed[:12]], tunnel)  # Any of them may take over.
     check("the kill switch leaves the VPN alone", seen() == "vpn")
     check("nothing gets around the VPN", not killswitch.leaks(ours))
     subprocess.run(["pkill", "-9", "-f", "openvpn.*--config stdin"])
     time.sleep(2)
-    check("after a drop everything is blocked", seen() == "none" and not curl(*inside_only))
+    check("after a drop everything is blocked",
+          seen() == "none" and not curl(*inside_only) and not killswitch.leaks(ours))
     server, tunnel = connect(good + listed[:12])
     tasks.block([server], tunnel)
     check("it connects again while blocked", seen() == "vpn")

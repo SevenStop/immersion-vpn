@@ -80,7 +80,7 @@ class Choosing:
             self.load_servers()
 
         self._at_start = self.storage.settings.connect_at_start
-        self._loading = True
+        self._loading = self.started = True
         self.refresh()
         Background(remembered, loaded, lambda error: loaded([]))
 
