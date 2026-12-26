@@ -28,3 +28,5 @@ version = { attr = "immersionvpn.__version__" }
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = [".", "tests"]
+# An error in a thread would otherwise only be a warning, and shows a message in the real app.
+filterwarnings = ["error::pytest.PytestUnhandledThreadExceptionWarning"]

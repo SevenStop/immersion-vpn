@@ -1,132 +1,26 @@
 import csv
 import dataclasses
-import threading
 import time
 
 import pytest
 from conftest import profile
+from test_sources import WG
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QLabel, QMessageBox
 
 from immersionvpn import (
-    advanced, dialogs, engine, i18n, netcheck, netflix, services, theme, tor, window,
+    advanced, dialogs, engine, i18n, netcheck, netflix, services, sources, theme, tor, window,
+    wireguard,
 )
+from immersionvpn.config import parse_wireguard
 from immersionvpn.dialogs import SettingsDialog
 from immersionvpn.storage import FULL_UP, LANGUAGES, OFFLINE, OK, Storage, TestResult
 
-
-def seen_in(country):
-    """The answers of services that all see this country."""
-    if not country:
-        return {}
-    return {"netflix": [netflix.FULL, country], "disney": [netflix.FULL, country],
-            "prime": [services.COUNTRY, country]}
-
-
-@pytest.fixture(scope="session")
-def app():
-    return QApplication.instance() or QApplication([])
-
-
-class FakeProcess:
-    made = []
-
-    def __init__(self, binary, config, on_state, on_log=None, timeout=0, refusals=0):
-        self.refusals = refusals
-        self.config, self.on_state, self.started = config, on_state, False
-        FakeProcess.made.append(self)
-
-    def start(self):
-        self.started = True
-        self.on_state(engine.CONNECTING, "")
-
-    def stop(self, wait=0):
-        self.on_state(engine.DISCONNECTED, "")
-        return True
-
-
-class FakeTester:
-    """Stands in for tester.run. ``answers`` maps a host name to a result."""
-
-    def __init__(self):
-        self.answers, self.calls, self.also = {}, [], {}
-        self.gate = threading.Event()
-        self.gate.set()
-
-    def run(self, servers, options, report, cancel):
-        self.options = options
-        self.calls.append((sorted(s.hostname for s in servers), options.quick))
-        while not self.gate.wait(0.01):
-            if cancel.is_set():
-                return
-        for server in servers:
-            status, ping, speed, seen = self.answers.get(server.hostname, (OFFLINE, None, 0, ""))
-            report(server, TestResult(
-                time=time.time(), status=status, ping=ping, speed=speed, country=seen,
-                services={**seen_in(seen), **self.also}))
-
-
-GOOD = {"vpn1": (OK, 130, 12, "JP"), "vpn2": (OK, 140, 50, "KR"), "vpn3": (OK, 150, 60, "JP"),
-        "vpn4": (OK, 100, 1, "JP")}
-
-
-@pytest.fixture
-def fake(monkeypatch):
-    fake = FakeTester()
-    fake.answers = dict(GOOD)
-    monkeypatch.setattr(window.tester, "run", fake.run)
-    return fake
-
-
-@pytest.fixture
-def win(app, tmp_path, servers, monkeypatch, fake):
-    FakeProcess.made = []
-    addresses = iter(["192.0.2.1", "192.0.2.9"] * 5)
-    monkeypatch.setattr(window.engine, "VpnProcess", FakeProcess)
-    monkeypatch.setattr(window.engine, "find_openvpn", lambda: "openvpn")
-    monkeypatch.setattr(window.updates, "check", lambda: None)
-    monkeypatch.setattr(window.system, "is_admin", lambda: True)
-    monkeypatch.setattr(window.netcheck, "current_address",
-                        lambda *a: netcheck.PublicAddress(next(addresses), "JP"))
-    monkeypatch.setattr(window.services, "ask_all",
-                        lambda wanted: {s.key: (netflix.FULL, "JP") for s in wanted})
-    monkeypatch.setattr(QMessageBox, "warning", lambda *a: None)
-    kept = Storage(tmp_path)
-    kept.settings.language = "en"
-    win = window.MainWindow(kept)
-    win._set_servers(servers)
-    win.show()
-    yield win
-    win._attempt += 1  # Ignore whatever is still on its way.
-    win._process = win._cancel = None
-    win.close()
-
-
-def until(condition):
-    deadline = time.monotonic() + 5
-    while not condition():
-        assert time.monotonic() < deadline, "timed out"
-        QTest.qWait(10)
-
-
-def choose(win, code):
-    box = win.simple.country_box
-    box.setCurrentIndex(box.findData(code))
-    box.activated.emit(box.currentIndex())
-
-
-def offered(win):
-    return [card.server.hostname for card in win.simple.cards if card.isVisible()]
-
-
-def marks(card):
-    return [text.text() for text in card.services.labels if text.isVisible()]
-
-
-def run_test(win, code="JP"):
-    choose(win, code)
-    until(lambda: win._cancel is None)
+from desk import (  # noqa: F401
+    FakeProcess, GOOD, app, choose, connect, fake, marks, offered, run_test, seen_in, until,
+    win,
+)
 
 
 # -- the simple screen --------------------------------------------------------
@@ -401,6 +295,7 @@ def test_choosing_for_the_user_uses_known_answers(win):
     win.simple.choose_button.click()
     assert win.connected_server.hostname == "vpn3"
     assert [s.hostname for s in win._fallbacks] == ["vpn1", "vpn4"]
+    until(lambda: FakeProcess.made)
     assert FakeProcess.made[0].refusals  # So a full server does not hold things up.
 
 
@@ -439,114 +334,6 @@ def test_choosing_for_the_user_tries_the_next_server_then_gives_up(win):
     until(lambda: win._process is None)
     assert len(FakeProcess.made) == 3
     assert win.simple.message.text() == "The server did not respond."
-
-
-# -- connecting ---------------------------------------------------------------
-
-def connect(win):
-    run_test(win)
-    win.simple.cards[0].button.click()
-    until(lambda: FakeProcess.made and FakeProcess.made[0].started)
-    return FakeProcess.made[0]
-
-
-def test_connect_check_and_disconnect(win):
-    process = connect(win)
-    assert win.simple.status.text() == "Connecting to Japan…"
-    assert win.simple.disconnect_button.text() == "Cancel"
-    process.on_state(engine.CONNECTED, "")
-    until(lambda: win.services)
-    assert win.simple.status.text() == "You are in Japan"
-    assert "192.0.2.9" in win.simple.where.text()
-    shown = [text.text() for text in win.simple.services.labels]
-    assert shown[:2] == ["Netflix", "✓  Likely works"] and len(shown) == 6
-    assert not win.advanced.test_button.isEnabled()  # It would test the VPN.
-    win.simple.disconnect_button.click()
-    until(lambda: win._process is None)
-    assert offered(win)
-
-
-def test_warns_when_address_did_not_change(win, monkeypatch):
-    monkeypatch.setattr(window.netcheck, "current_address",
-                        lambda *a: netcheck.PublicAddress("192.0.2.1", "US"))
-    connect(win).on_state(engine.CONNECTED, "")
-    until(lambda: win.checked)
-    assert "problem" in win.simple.status.text() and "normal address" in win.simple.where.text()
-    # A service's answer now would be about the user's own connection.
-    win.check_services()
-    assert not win.checking_services and not win.simple.services_button.isVisible()
-
-
-def test_something_moves_until_the_connection_is_ready(win, monkeypatch):
-    gate = threading.Event()
-    monkeypatch.setattr(window.services, "ask_all", lambda wanted: gate.wait(5) and {})
-    process = connect(win)
-    spinner = win.simple.spinner
-    for state in (engine.CONNECTING, engine.CONNECTED):
-        process.on_state(state, "")
-        until(lambda: win.state == state)
-        angle = spinner.angle
-        until(lambda: spinner.angle != angle)
-        assert spinner.isVisible()
-    until(lambda: win.checking_services)  # Still turning while the services are asked.
-    assert spinner.isVisible()
-    gate.set()
-    until(lambda: not win._is_busy())
-    angle = spinner.angle
-    QTest.qWait(60)
-    assert not spinner.isVisible() and spinner.angle == angle  # And it costs nothing then.
-
-
-def test_a_chosen_server_is_never_swapped_for_another(win):
-    connect(win).on_state(engine.FAILED, "It broke.")
-    until(lambda: win._process is None)
-    assert len(FakeProcess.made) == 1 and win.simple.message.text() == "It broke."
-
-
-def test_connecting_abandons_a_running_test(win, fake, servers):
-    fake.gate.clear()
-    choose(win, "JP")
-    win.connect_to(servers[1])
-    assert win._cancel is None and win.connected_server is servers[1]
-    fake.gate.set()
-    QTest.qWait(80)
-    assert win.storage.results == {}  # Late answers could be about the VPN.
-
-
-def test_late_messages_from_an_old_attempt_are_ignored(win, servers):
-    win.connect_to(servers[0])
-    win.disconnect_vpn()  # Before OpenVPN was even started.
-    assert win._process is None
-    win.connect_to(servers[0])
-    until(lambda: FakeProcess.made[1].started)
-    FakeProcess.made[0].on_state(engine.FAILED, "old")
-    QTest.qWait(50)
-    assert win.state == engine.CONNECTING and not FakeProcess.made[0].started
-
-
-def test_lost_connection(win):
-    process = connect(win)
-    process.on_state(engine.CONNECTED, "")
-    until(lambda: win.verified)
-    process.on_state(engine.FAILED, engine.LOST)
-    until(lambda: win._process is None)
-    win.storage.settings.auto_reconnect = True
-    win.simple.cards[0].button.click()
-    until(lambda: FakeProcess.made[1].started)
-    FakeProcess.made[1].on_state(engine.CONNECTED, "")
-    FakeProcess.made[1].on_state(engine.FAILED, engine.LOST)
-    until(lambda: len(FakeProcess.made) == 3)
-    assert win.connected_server.hostname == "vpn1"
-
-
-def test_closing_while_connected_stops_the_vpn_first(win, monkeypatch):
-    quits, stopped = [], []
-    monkeypatch.setattr(QApplication, "quit", lambda: quits.append(True))
-    connect(win)
-    monkeypatch.setattr(FakeProcess, "stop", lambda self, wait=0: stopped.append(wait) or True)
-    win.close()
-    until(lambda: quits)
-    assert stopped and stopped[0] > 0
 
 
 # -- the advanced screen ------------------------------------------------------
@@ -759,6 +546,16 @@ def test_every_language_can_be_selected(win, monkeypatch):
     assert Storage(win.storage.folder).settings.language == code
 
 
+def test_the_panel_beside_the_table_has_room_for_every_language(win, monkeypatch):
+    win.show()
+    for code in filter(None, LANGUAGES):
+        pick_language(win, monkeypatch, code)
+        win.set_advanced(True)
+        QApplication.processEvents()
+        panel = win.advanced.connect_button.parentWidget()
+        assert panel.minimumSizeHint().width() <= panel.parentWidget().width(), code
+
+
 def test_the_selector_names_each_language_in_itself(win):
     box = SettingsDialog(win.storage, win).language
     shown = [box.itemText(number) for number in range(box.count())]
@@ -862,7 +659,7 @@ def test_cancelling_the_login_adds_nothing(win, tmp_path, monkeypatch):
 
 def test_sources_are_chosen_in_the_settings(win, monkeypatch, servers):
     asked = []
-    monkeypatch.setattr(window.sources, "collect", lambda storage, report: (
+    monkeypatch.setattr(sources, "collect", lambda storage, report: (
         asked.append(list(storage.settings.sources)),
         report(("vpngate", servers)),
         "riseup" in storage.settings.sources and report(("riseup", [dataclasses.replace(
@@ -895,13 +692,27 @@ def test_a_wrong_login_is_not_called_a_full_server(win, servers):
 
 
 def test_wireguard_is_only_used_if_installed(win, servers, monkeypatch):
-    config = dataclasses.replace(servers[0].config, proto="wireguard")
+    config = parse_wireguard(WG)
     server = dataclasses.replace(servers[0], config=config, source="own")
     asked = []
-    monkeypatch.setattr(window.wireguard, "find_wireguard", lambda: None)
-    monkeypatch.setattr(QMessageBox, "question", lambda *words: asked.append(words[2]))
+    monkeypatch.setattr(wireguard, "find_wireguard", lambda: None)
+    installed = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: asked.append(box.text()) or [
+        b for b in box.buttons() if b.text() == "Install it now"][0].click())
+    monkeypatch.setattr(win.rights, "install", lambda name: installed.append(name) or
+                        monkeypatch.setattr(wireguard, "find_wireguard", lambda: "wireguard.exe"))
+    made = []
+
+    class Started(FakeProcess):
+        def __init__(self, binary, config, on_state, on_log, timeout, on_traffic):
+            super().__init__(binary, config, on_state, on_log, timeout, on_traffic=on_traffic)
+            made.append(self)
+
+    monkeypatch.setattr(wireguard, "WireGuardProcess", Started)
     win.connect_to(server)
     assert "WireGuard" in asked[0] and win._process is None
+    until(lambda: made)  # It goes on by itself once that is installed.
+    assert installed == ["wireguard"]
 
 
 # -- Tor ----------------------------------------------------------------------
@@ -938,7 +749,7 @@ def tick_tor(win, monkeypatch, answer):
 
 def test_tor_warns_before_it_can_be_used(win, monkeypatch):
     FakeTorWindow.made = []
-    monkeypatch.setattr(window.tor, "TorWindow", FakeTorWindow)
+    monkeypatch.setattr(tor, "TorWindow", FakeTorWindow)
     panel = win.simple.tor
     assert not panel.isVisible()
     assert tick_tor(win, monkeypatch, False) == ["warned", False] and not panel.isVisible()
@@ -987,7 +798,7 @@ def test_says_how_many_servers_are_hidden_because_they_do_not_work(win, adv):
 
 def test_an_unknown_home_address_is_no_proof_either_way(win, monkeypatch):
     answers = iter([None, netcheck.PublicAddress("192.0.2.1", "US")])
-    monkeypatch.setattr(window.netcheck, "current_address", lambda *a: next(answers))
+    monkeypatch.setattr(netcheck, "current_address", lambda *a: next(answers))
     win.home_address = None
     connect(win).on_state(engine.CONNECTED, "")
     until(lambda: win.checked)
@@ -996,7 +807,7 @@ def test_an_unknown_home_address_is_no_proof_either_way(win, monkeypatch):
 
 def test_the_servers_own_address_is_proof_enough(win, monkeypatch, servers):
     answers = iter([None, netcheck.PublicAddress("198.51.100.1", "JP")])
-    monkeypatch.setattr(window.netcheck, "current_address", lambda *a: next(answers))
+    monkeypatch.setattr(netcheck, "current_address", lambda *a: next(answers))
     win.connect_to(servers[0])
     until(lambda: FakeProcess.made and FakeProcess.made[0].started)
     FakeProcess.made[0].on_state(engine.CONNECTED, "")
@@ -1005,13 +816,14 @@ def test_the_servers_own_address_is_proof_enough(win, monkeypatch, servers):
 
 
 def test_reconnecting_respects_hidden_servers(win, servers):
-    win.storage.settings.auto_reconnect = True
+    win.storage.settings.reconnect = True
     connect(win).on_state(engine.CONNECTED, "")
     until(lambda: win.verified)
     win.storage.settings.hidden = [s.key for s in servers if s.key != win.connected_server.key]
+    lost = win.connected_server
     FakeProcess.made[0].on_state(engine.FAILED, engine.LOST)
-    until(lambda: win._process is None)
-    assert len(FakeProcess.made) == 1
+    until(lambda: len(FakeProcess.made) == 2)
+    assert win.connected_server is lost and not win._fallbacks
 
 
 def test_profiles_imported_during_a_test_are_tested_next(win, fake, tmp_path, monkeypatch):
@@ -1042,12 +854,12 @@ def test_servers_that_worked_are_tested_first(win, servers):
 
 def test_closing_before_openvpn_started(win, monkeypatch, servers):
     quits = []
-    monkeypatch.setattr(QApplication, "quit", lambda: quits.append(True))
+    monkeypatch.setattr(QApplication, "exit", lambda: quits.append(True))
     win.connect_to(servers[0])
     win.close()
     until(lambda: quits)
     QTest.qWait(50)
-    assert not FakeProcess.made[0].started
+    assert not FakeProcess.made
 
 
 def test_a_new_list_does_not_disturb_an_open_menu(win, servers):
@@ -1059,190 +871,6 @@ def test_a_new_list_does_not_disturb_an_open_menu(win, servers):
     until(lambda: box.count() == 2)
 
 
-# -- updates ------------------------------------------------------------------
-
-PAGE = "https://github.com/SevenStop/immersion-vpn/releases/tag/v9.0.0"
-
-
-def test_a_new_version_is_offered_and_survives_a_new_language(win, monkeypatch):
-    opened = []
-    monkeypatch.setattr(window.QDesktopServices, "openUrl", lambda url: opened.append(url))
-    assert not win.update_button.isVisibleTo(win)
-    win._found_release(window.updates.Release("9.0.0", PAGE))
-    assert win.update_button.isVisibleTo(win) and "9.0.0" in win.update_button.text()
-    win._build()
-    assert not win.update_button.isHidden()  # The rebuilt window is not shown in tests.
-    win.update_button.click()  # Run from the source code: it cannot replace itself.
-    assert [url.toString() for url in opened] == [PAGE]
-
-
-@pytest.mark.parametrize("portable", [False, True])
-def test_an_update_is_installed_from_inside_the_app(win, monkeypatch, portable):
-    setup = window.updates.Asset("ImmersionVPN-Setup-9.0.0.exe", "u", "0" * 64, 10)
-    small = window.updates.Asset("ImmersionVPN-Portable-9.0.0.exe", "u", "0" * 64, 10)
-    win._found_release(window.updates.Release("9.0.0", PAGE, "Notes", (setup, small)))
-    done, closed = [], []
-    monkeypatch.setattr(window.updates, "can_install", lambda: True)
-    monkeypatch.setattr(window.updates, "is_portable", lambda: portable)
-    monkeypatch.setattr(window.QMessageBox, "exec", lambda box: box.setProperty(
-        "asked", box.text()) or [b for b in box.buttons() if b.text() == "Update now"][0].click())
-    monkeypatch.setattr(window.updates, "download", lambda asset, report: (
-        done.append(("download", asset.name)), report(5), b"data")[-1])
-    monkeypatch.setattr(window.updates, "run_installer",
-                        lambda data, folder: done.append(("installer", data)))
-    monkeypatch.setattr(window.updates, "replace_portable",
-                        lambda data: done.append(("replace", data)) or "new.exe")
-    monkeypatch.setattr(window.updates, "start", lambda program: done.append(("start", program)))
-    monkeypatch.setattr(win, "close", lambda: closed.append(True))
-    win.update_button.click()
-    until(lambda: closed)
-    if portable:
-        assert done == [("download", small.name), ("replace", b"data"), ("start", "new.exe")]
-    else:
-        assert done == [("download", setup.name), ("installer", b"data")]
-
-
-def test_a_failed_update_says_so_and_keeps_the_app(win, monkeypatch):
-    setup = window.updates.Asset("ImmersionVPN-Setup-9.0.0.exe", "u", "0" * 64, 10)
-    win._found_release(window.updates.Release("9.0.0", PAGE, "", (setup,)))
-    said, closed = [], []
-    monkeypatch.setattr(window.updates, "can_install", lambda: True)
-    monkeypatch.setattr(window.updates, "is_portable", lambda: False)
-    monkeypatch.setattr(window.QMessageBox, "exec", lambda box: [
-        b for b in box.buttons() if b.text() == "Update now"][0].click())
-    monkeypatch.setattr(QMessageBox, "warning", lambda *a: said.append(a[2]))
-
-    def fail(asset, report):
-        raise window.updates.UpdateError(window.updates.NOT_DOWNLOADED)
-
-    monkeypatch.setattr(window.updates, "download", fail)
-    monkeypatch.setattr(win, "close", lambda: closed.append(True))
-    win.update_button.click()
-    until(lambda: said)
-    assert "could not be downloaded" in said[0] and not closed
-
-
-def test_updates_are_not_asked_for_when_turned_off(win, monkeypatch):
-    asked = []
-    monkeypatch.setattr(window.updates, "check", lambda: asked.append(1))
-    win.storage.settings.check_updates = False
-    win._check_at_start()
-    QTest.qWait(50)
-    assert not asked
-
-
-# -- kill switch --------------------------------------------------------------
-
-class Firewall:
-    def __init__(self):
-        self.address, self.calls, self.rule, self.leaky = "192.168.1.5", [], False, False
-
-    def block(self, servers, tunnel=""):
-        self.calls.append(("block", list(servers), tunnel))
-        self.rule = True
-
-    def remove(self):
-        self.calls.append(("remove",))
-        self.rule = False
-
-
-@pytest.fixture
-def firewall(win, monkeypatch):
-    wall = Firewall()
-    for name in ("block", "remove"):
-        monkeypatch.setattr(window.killswitch, name, getattr(wall, name))
-    monkeypatch.setattr(window.killswitch, "local_address", lambda: wall.address)
-    monkeypatch.setattr(window.killswitch, "leaks", lambda home: wall.calls.append(
-        ("leaks", home)) or wall.leaky)
-    monkeypatch.setattr(window.killswitch, "exists", lambda: wall.rule)
-    monkeypatch.setattr(window.system, "WINDOWS", True)
-    win.storage.settings.kill_switch = True
-    return wall
-
-
-def connect_blocked(win, wall):
-    process = connect(win)
-    wall.address = "10.211.1.9"  # Now through the VPN.
-    process.on_state(engine.CONNECTED, "")
-    until(lambda: win.blocking)
-    return process
-
-
-def test_kill_switch_blocks_after_a_drop_until_unblocked(win, firewall):
-    connect_blocked(win, firewall)
-    server = win.connected_server.ip
-    assert firewall.calls == [("block", [server], "10.211.1.9"), ("leaks", "192.168.1.5")]
-    assert not win.block_bar.isVisibleTo(win)
-    FakeProcess.made[0].on_state(engine.FAILED, engine.LOST)
-    until(lambda: win._process is None)
-    assert win.blocking and firewall.rule and win.block_bar.isVisibleTo(win)
-    win.unblock()
-    until(lambda: not firewall.rule)
-    assert not win.blocking and not win.block_bar.isVisibleTo(win)
-
-
-def test_kill_switch_lets_only_the_next_server_through(win, firewall):
-    win.storage.settings.auto_reconnect = True
-    connect_blocked(win, firewall)
-    FakeProcess.made[0].on_state(engine.FAILED, engine.LOST)
-    until(lambda: len(FakeProcess.made) == 2 and FakeProcess.made[1].started)
-    assert firewall.calls[-1] == ("block", [win.connected_server.ip], "")
-    firewall.address = "10.211.7.7"
-    FakeProcess.made[1].on_state(engine.CONNECTED, "")
-    until(lambda: firewall.calls[-1] == ("leaks", "192.168.1.5"))  # The home address is kept.
-    assert firewall.calls[-2] == ("block", [win.connected_server.ip], "10.211.7.7")
-
-
-def test_disconnecting_or_closing_ends_the_kill_switch(win, firewall, monkeypatch):
-    connect_blocked(win, firewall)
-    win.disconnect_vpn()
-    until(lambda: not firewall.rule)
-    assert not win.blocking
-    monkeypatch.setattr(QApplication, "quit", lambda: None)
-    firewall.address = "192.168.1.5"
-    win.simple.cards[0].button.click()
-    until(lambda: len(FakeProcess.made) == 2 and FakeProcess.made[1].started)
-    firewall.address = "10.211.1.9"
-    FakeProcess.made[1].on_state(engine.CONNECTED, "")
-    until(lambda: win.blocking)
-    firewall.calls.clear()
-    win.close()
-    assert ("remove",) in firewall.calls
-
-
-def test_a_kill_switch_that_leaks_is_turned_off_and_said(win, firewall, monkeypatch):
-    said = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *a: said.append(a[2]))
-    firewall.leaky = True
-    process = connect(win)
-    firewall.address = "10.211.1.9"
-    process.on_state(engine.CONNECTED, "")
-    until(lambda: said)
-    assert "did not block" in said[0] and not win.blocking
-
-
-def test_kill_switch_needs_to_tell_the_vpn_apart(win, firewall, monkeypatch):
-    said = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *a: said.append(a[2]))
-    process = connect(win)
-    process.on_state(engine.CONNECTED, "")  # Still the home address: nothing to tell apart.
-    until(lambda: said)
-    assert "could not tell" in said[0] and not firewall.rule and not win.blocking
-
-
-def test_an_old_block_is_cleared_at_start(win, firewall, monkeypatch):
-    firewall.rule = True
-    win._check_at_start()
-    until(lambda: not firewall.rule)
-    assert not win.blocked_before
-    firewall.rule = True
-    monkeypatch.setattr(window.system, "is_admin", lambda: False)  # It cannot be removed.
-    win._check_at_start()
-    until(lambda: win.blocked_before)
-    assert win.block_bar.isVisibleTo(win) and "earlier session" in win.block_text.text()
-
-
-
 def test_saving_a_profile_with_secrets_asks_first(win, servers, monkeypatch):
     asked, saved = [], []
     monkeypatch.setattr(window, "save_text", lambda parent, name, text: saved.append(name))
@@ -1250,7 +878,7 @@ def test_saving_a_profile_with_secrets_asks_first(win, servers, monkeypatch):
                         QMessageBox.StandardButton.Cancel)
     win._export_profile(servers[0])  # VPN Gate's: its key is published for everyone.
     assert not asked and len(saved) == 1
-    mine = dataclasses.replace(servers[0], source=window.sources.OWN, config=dataclasses.replace(
+    mine = dataclasses.replace(servers[0], source=sources.OWN, config=dataclasses.replace(
         servers[0].config, username="me", password="secret"))
     win._export_profile(mine)
     assert "password" in asked[0] and len(saved) == 1

@@ -18,7 +18,6 @@ import shutil
 import socket
 import ssl
 import subprocess
-import sys
 import tarfile
 import tempfile
 import threading
@@ -35,12 +34,27 @@ from .i18n import N_
 log = logging.getLogger(__name__)
 
 WEBSITE = "https://www.torproject.org/download/"
-# The archive keeps every version. To update Tor, change these four lines. The Tor Project
-# signs the list of checksums: https://support.torproject.org/tbb/how-to-verify-signature/
-URL = ("https://archive.torproject.org/tor-package-archive/torbrowser/16.0.4/"
-       "tor-expert-bundle-windows-x86_64-16.0.4.tar.gz")
-SHA256 = "a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9"
-PROGRAM_SHA256 = "67a4e82af0ff88e04d0cda06d185ce9f140001f182d485295f6e0442925abf43"
+# The archive keeps every version. To update Tor, change the version and all checksums: of the
+# download, and of the program in it. The Tor Project signs the list of the former:
+# https://support.torproject.org/tbb/how-to-verify-signature/
+VERSION = "16.0.4"
+_SUMS = {
+    "windows-x86_64": ("a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9",
+                       "67a4e82af0ff88e04d0cda06d185ce9f140001f182d485295f6e0442925abf43"),
+    "linux-x86_64": ("a5ac5838df392c793e98170ff86b4de01d85e9ac11a6471e5c8b6b60c83fc6c7",
+                     "b552fc01a8d81f131b5f73cf3bbc88531fccc0af733ff5f18f309db7f688b742"),
+    "linux-aarch64": ("e0d3c391e5e94a9052e2a88c3d37548923b6f4a1b6011645d399a0ee7932ce98",
+                      "1b7adac3be2d6427afe1b7fdbb52601495ebf6e13383c73921ed9d878c94c139"),
+    "macos-x86_64": ("ef8d2b4e251b4649816caccac4b1006c0b44aa1d61ee7f08f3e10bb7724a6fd0",
+                     "6feecbe49c5c5f1af57995a56dfa3c2981f0c9e5006b59f92b42ac475ec7fdaf"),
+    "macos-aarch64": ("cad68d130daeaa24a10a6dd3c42174f5c20cbc0a91e84a9e0a88422fafebf0c8",
+                      "980c40538b7fcb3f1ae7e491d018044f477226763f95a43476e947097259dc4b"),
+}
+_KIND = ("windows-x86_64" if system.WINDOWS else ("macos-" if system.MAC else "linux-")
+         + {"arm64": "aarch64"}.get(system.machine(), "x86_64"))
+URL = (f"https://archive.torproject.org/tor-package-archive/torbrowser/{VERSION}/"
+       f"tor-expert-bundle-{_KIND}-{VERSION}.tar.gz")
+SHA256, PROGRAM_SHA256 = _SUMS[_KIND]
 
 NOT_DOWNLOADED = N_("Tor could not be downloaded.")
 NOT_STARTED = N_("Tor could not connect. Some networks block it.")
@@ -48,17 +62,21 @@ NO_EXIT = N_("Tor has no way out in this country right now. Choose another, or n
 NO_BROWSER = N_("Chrome, Edge or Brave is needed to open a Tor window.")
 ENDED = N_("Tor has stopped. Pages in its window no longer load.")
 
-_FILES = {"tor/tor.exe": "tor.exe", "data/geoip": "geoip", "data/geoip6": "geoip6"}
+_PROGRAM = "tor.exe" if system.WINDOWS else "tor"
+_LIBRARIES = () if system.WINDOWS else ("libevent-2.1.7.dylib",) if system.MAC else (
+    "libcrypto.so.3", "libevent-2.1.so.7", "libssl.so.3")
+_FILES = {**{f"tor/{name}": name for name in (_PROGRAM, *_LIBRARIES)},
+          "data/geoip": "geoip", "data/geoip6": "geoip6"}
 _CHECK = "check.torproject.org"
 
 
-class TorError(Exception):
-    """The message is meant for the user."""
+class TorError(system.Told):
+    pass
 
 
 def install(folder: Path) -> Path:
     """The Tor program, downloaded if it is not there yet."""
-    program = folder / "tor.exe"
+    program = folder / _PROGRAM
     if all((folder / name).is_file() for name in _FILES.values()) \
             and _checksum(program.read_bytes()) == PROGRAM_SHA256:
         return program
@@ -73,6 +91,7 @@ def install(folder: Path) -> Path:
     with tarfile.open(fileobj=io.BytesIO(page.body), mode="r:gz") as bundle:
         for inside, name in _FILES.items():
             (folder / name).write_bytes(bundle.extractfile(inside).read())
+    program.chmod(0o700)
     return program
 
 
@@ -82,8 +101,15 @@ def _checksum(data: bytes) -> str:
 
 def find_browser() -> str | None:
     """A browser that can be told to send everything through Tor."""
-    if sys.platform != "win32":
-        return None
+    if system.MAC:
+        places = [folder / f"{name}.app/Contents/MacOS/{name}"
+                  for name in ("Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium")
+                  for folder in (Path("/Applications"), Path.home() / "Applications")]
+        return next((str(place) for place in places if place.is_file()), None)
+    if not system.WINDOWS:
+        return next(filter(None, map(shutil.which, (
+            "google-chrome", "google-chrome-stable", "microsoft-edge", "microsoft-edge-stable",
+            "brave-browser", "brave", "chromium", "chromium-browser"))), None)
     import winreg
 
     # Any program of the user can change the user's own list, so with administrator rights
@@ -110,6 +136,18 @@ def new_profile(folder: Path) -> Path:
         except OSError:
             pass  # Its window is still open.
     return Path(tempfile.mkdtemp(prefix="browser-", dir=folder))
+
+
+def profiles_for(browser: str, folder: Path) -> Path:
+    """Where the browser may keep a profile. A snap for Linux may only use a folder of its own."""
+    # Ubuntu's "chromium-browser" is only a small script that starts the snap.
+    if not ("/snap/" in browser or os.path.realpath(browser) == "/usr/bin/snap"
+            or browser.endswith("/chromium-browser") and Path("/snap/bin/chromium").exists()):
+        return folder
+    name = Path(browser).name.removesuffix("-browser").removesuffix("-stable")
+    place = Path.home() / "snap" / name / "common" / "ImmersionVPN"
+    place.mkdir(parents=True, exist_ok=True)
+    return place
 
 
 def browser_command(browser: str, port: int, profile: Path) -> list[str]:
@@ -321,14 +359,14 @@ class TorWindow:
                 seen = self._look()
                 if not self._stopping.is_set():
                     # A browser that is still open would keep using the Tor it began with.
-                    profile = new_profile(self._folder)
+                    profile = new_profile(profiles_for(browser, self._folder))
                     open_browser(browser_command(browser, self._port, profile), self._folder)
                     self._on_state(CONNECTED, seen)
                     self._process.wait()
                     reason = ENDED
         except TorError as error:
             reason = str(error)
-        except (OSError, tarfile.TarError, KeyError) as error:
+        except (OSError, tarfile.TarError, KeyError):
             log.exception("Tor could not be used")
             reason = NOT_STARTED
         stopped = self._stopping.is_set()
@@ -359,7 +397,8 @@ class TorWindow:
             self._process = subprocess.Popen(
                 [str(program), "--defaults-torrc", "defaults", "-f", "torrc"], cwd=self._work,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                creationflags=_NO_WINDOW)
+                creationflags=_NO_WINDOW,
+                env=None if system.WINDOWS else {**os.environ, "LD_LIBRARY_PATH": str(self._work)})
         threading.Thread(target=self._read, name="tor-log", daemon=True).start()
 
     def _read(self) -> None:

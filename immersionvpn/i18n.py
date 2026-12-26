@@ -9,8 +9,6 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-from PyQt6.QtCore import QLocale
-
 from .storage import LANGUAGES
 
 FOLDER = Path(__file__).resolve().parent / "languages"
@@ -24,6 +22,8 @@ def load(language: str) -> dict[str, dict[str, str]]:
 
 def system_language() -> str:
     """The closest language we have to the computer's own."""
+    from PyQt6.QtCore import QLocale  # Not needed by the helper, which shows nothing.
+
     for wanted in QLocale.system().uiLanguages():  # The best comes first, such as "zh-Hant-TW".
         parts = wanted.replace("_", "-").split("-")
         if parts[0] == "zh":

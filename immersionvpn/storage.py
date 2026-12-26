@@ -8,6 +8,7 @@ import logging
 import os
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
@@ -23,6 +24,7 @@ LANGUAGES = {  # "" follows the computer.
 RESULT_LIFETIME = 24 * 60 * 60
 FRESH = 10 * 60  # Recent enough to offer a server without testing it again.
 LISTED_LIFETIME = 8 * 60 * 60  # Of older ones, only about 3 in 100 still work.
+KEPT_LIFETIME = 60 * 24 * 60 * 60  # Those the user marked, or used last, may come back.
 MAX_LISTED = 600
 
 OK, FULL_UP, OFFLINE, BROKEN, REFUSED = "ok", "full", "offline", "broken", "refused"
@@ -51,6 +53,8 @@ def data_dir() -> Path:
     else:
         path = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "immersionvpn"
     path.mkdir(parents=True, exist_ok=True)
+    if sys.platform != "win32":
+        path.chmod(0o700)  # Keys and passwords of the user's own profiles are in there.
     return path
 
 
@@ -103,9 +107,22 @@ class Settings:
     dns: str = ""
     connect_seconds: int = 40
     fallback_attempts: int = 4
-    auto_reconnect: bool = False
+    reconnect: bool = True  # To the next best server, after a connection is lost.
     kill_switch: bool = False  # See killswitch.py.
     check_after_connect: bool = True
+    last_server: str = ""  # The key of the server that was connected last.
+    connect_at_start: bool = False
+    # Which apps use the VPN. See splittunnel.py for the modes.
+    split_mode: str = ""
+    split_apps: list[str] = field(default_factory=list)
+    # The window
+    keep_in_tray: bool = True  # Closing the window while connected only hides it.
+    tray_explained: bool = False
+    start_with_system: bool = False
+    skipped_program: str = ""  # The version of OpenVPN the user did not want to update to.
+    # The same settings on several computers. See backup.py.
+    sync_folder: str = ""
+    changed: float = 0  # When the user last changed something worth sharing.
     # Advanced view
     favourites: list[str] = field(default_factory=list)
     hidden: list[str] = field(default_factory=list)
@@ -121,12 +138,14 @@ class Settings:
         for name, (low, high) in self.RANGES.items():
             setattr(self, name, min(high, max(low, int(getattr(self, name)))))
         for name in ("favourites", "hidden", "hidden_columns", "services",
-                     "extra_services", "removed_services", "sources"):
+                     "extra_services", "removed_services", "sources", "split_apps"):
             setattr(self, name, [item for item in getattr(self, name) if isinstance(item, str)])
         if self.language not in LANGUAGES:
             self.language = ""
         if self.theme not in ("", "light", "dark"):
             self.theme = ""
+        if self.split_mode not in ("", "skip", "only"):
+            self.split_mode = ""
 
 
 @dataclass
@@ -136,6 +155,12 @@ class Profile:
     country: str = ""  # Learned by testing it.
     username: str = ""
     password: str = ""
+
+
+def younger(moment: float, limit: float) -> bool:
+    """Whether this was less than ``limit`` seconds ago. Computers correct their clocks, so a
+    moment may lie a little in the future; one far in the future comes from a wrong clock."""
+    return -300 <= time.time() - moment < limit
 
 
 @dataclass
@@ -155,7 +180,7 @@ class TestResult:
 
     @property
     def fresh(self) -> bool:
-        return 0 <= time.time() - self.time < FRESH
+        return younger(self.time, FRESH)
 
 
 def _load(cls, data: object):
@@ -167,7 +192,7 @@ def _load(cls, data: object):
             if type(value) is type(default) or (
                 default is None and type(value) is int
             ) or (type(default) is float and type(value) is int) or (
-                each.name in ("time", "speed") and type(value) in (int, float)
+                each.name in ("time", "speed", "changed") and type(value) in (int, float)
             ):
                 setattr(item, each.name, value)
     return item
@@ -175,6 +200,7 @@ def _load(cls, data: object):
 
 class Storage:
     def __init__(self, folder: Path | None = None):
+        self.saved: Callable[[], object] = lambda: None  # Called after saving the settings.
         self.folder = folder or data_dir()
         self.settings: Settings = _load(Settings, _read(self.folder / "settings.json"))
         self.settings.tidy()
@@ -185,7 +211,7 @@ class Storage:
                 name: found for name, found in result.services.items()
                 if isinstance(found, list) and len(found) == 2
                 and all(isinstance(part, str) for part in found)}
-            if result.status and 0 <= time.time() - result.time < RESULT_LIFETIME:
+            if result.status and younger(result.time, RESULT_LIFETIME):
                 self.results[key] = result
 
         self._unreadable = False
@@ -246,6 +272,7 @@ class Storage:
 
     def save_settings(self) -> None:
         _write(self.folder / "settings.json", asdict(self.settings))
+        self.saved()
 
     def save_results(self) -> None:
         _write(self.folder / "results.json",
@@ -263,15 +290,31 @@ class Storage:
         saved = _read(self.folder / "servers.json")
         known = saved.get("rows") if saved.get("header") == header else None
         merged = {}
+        kept = self.kept()
         for key, item in (known if isinstance(known, dict) else {}).items():
             if (isinstance(item, list) and len(item) == 2 and isinstance(item[1], str)
-                    and isinstance(item[0], (int, float)) and 0 <= now - item[0] < LISTED_LIFETIME):
+                    and isinstance(item[0], (int, float)) and younger(
+                        item[0], KEPT_LIFETIME if key in kept else LISTED_LIFETIME)):
                 merged[key] = item
         merged.update({key: [now, row if replace or key not in merged else merged[key][1]]
                        for key, row in rows.items()})
-        newest = sorted(merged.items(), key=lambda item: -item[1][0])[:MAX_LISTED]
+        newest = sorted(merged.items(),
+                        key=lambda item: (item[0] not in kept, -item[1][0]))[:MAX_LISTED]
         _write(self.folder / "servers.json", {"header": header, "rows": dict(newest)})
         return "\n".join([header, *(item[1] for _, item in newest)])
+
+    def kept(self) -> set[str]:
+        """The keys of servers to remember for longer."""
+        return {*self.settings.favourites, self.settings.last_server}
+
+    def kept_rows(self) -> tuple[str, dict[str, str]]:
+        """The list's header and rows for the user's favourites, to take them elsewhere."""
+        saved, kept = _read(self.folder / "servers.json"), self.kept()
+        rows, header = saved.get("rows"), saved.get("header")
+        if not isinstance(rows, dict) or not isinstance(header, str):
+            return "", {}
+        return header, {key: item[1] for key, item in rows.items() if key in kept
+                        and isinstance(item, list) and len(item) == 2 and isinstance(item[1], str)}
 
     def load_listed(self) -> str:
         saved = _read(self.folder / "servers.json")

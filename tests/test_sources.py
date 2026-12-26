@@ -192,6 +192,8 @@ def test_wireguard_notices_an_impostor():
 def test_wireguard_process(tmp_path, monkeypatch):
     """With the program replaced by one that only notes what it was asked."""
     asked, seen, answers, texts = [], [], [0, 1, 1], []
+    monkeypatch.setattr(wireguard.system, "WINDOWS", True)
+    monkeypatch.setattr(wireguard.system, "windows_program", lambda name: name)
 
     def run(*command):
         asked.append(command[1] if "sc" not in command[0] else "service")
@@ -211,33 +213,31 @@ def test_wireguard_process(tmp_path, monkeypatch):
     monkeypatch.setattr(wireguard, "_run", run)
     monkeypatch.setattr(wireguard.system, "admin_only_folder", admin_only)
     monkeypatch.setattr(wireguard.WireGuardProcess, "POLL", 0.01)
-    data = tmp_path / "data"
-    data.mkdir()
-    process = wireguard.WireGuardProcess("wireguard.exe", "secret", data,
+    process = wireguard.WireGuardProcess("wireguard.exe", "secret",
                                          lambda state, text: seen.append((state, text)))
     process.start()
     process._thread.join(5)
     assert seen == [(CONNECTING, ""), (CONNECTED, ""), (FAILED, LOST)]
     assert texts == ["secret"] and asked[0] == asked[-1] == "/uninstalltunnelservice"
-    assert list(tmp_path.iterdir()) == [data] and list(data.iterdir()) == []  # No key left.
+    assert list(tmp_path.iterdir()) == []  # No key is left.
 
     answers[:], seen[:] = [1] * 1000, []
-    process = wireguard.WireGuardProcess("wireguard.exe", "x", tmp_path,
+    process = wireguard.WireGuardProcess("wireguard.exe", "x",
                                          lambda state, text: seen.append(state))
     process.start()
     while CONNECTED not in seen:
         time.sleep(0.01)
-    assert (tmp_path / wireguard.MARK).exists()
     assert process.stop(wait=5) and seen[-1] == DISCONNECTED
 
     monkeypatch.setattr(wireguard, "find_wireguard", lambda: "wireguard.exe")
-    monkeypatch.setattr(system, "is_admin", lambda: True)
     asked.clear()
-    wireguard.clean_up(tmp_path)
-    assert not asked
-    (tmp_path / wireguard.MARK).touch()  # As after a crash.
-    wireguard.clean_up(tmp_path)
-    assert asked == ["/uninstalltunnelservice"] and list(tmp_path.iterdir()) == [data]
+    wireguard.clean_up()  # The service is there, as after a crash.
+    assert asked == ["service", "/uninstalltunnelservice"]
+    monkeypatch.setattr(wireguard, "_run", lambda *command: asked.append(command) or
+                        wireguard.subprocess.CompletedProcess(command, 1060, "", ""))
+    asked.clear()
+    wireguard.clean_up()
+    assert len(asked) == 1  # Only looked.
 
 
 # -- saved profiles ---------------------------------------------------------

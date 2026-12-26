@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import io
 import json
 import logging
 import os
 import re
+import subprocess
 import sys
+import tarfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,8 +35,8 @@ NOT_DOWNLOADED = N_("The update could not be downloaded. Try again later.")
 NOT_STARTED = N_("The update could not be started.")
 
 
-class UpdateError(Exception):
-    """The message is meant for the user."""
+class UpdateError(system.Told):
+    pass
 
 
 @dataclass(frozen=True)
@@ -54,7 +57,8 @@ class Release:
     def file_for(self, portable: bool) -> Asset | None:
         """The file that replaces this kind of copy, if the release has it."""
         kind = "Portable" if portable else "Setup"
-        wanted = f"ImmersionVPN-{kind}-{self.version}.exe".lower()
+        wanted = f"ImmersionVPN-{kind}-{self.version}.exe".lower() if system.WINDOWS else \
+            f"ImmersionVPN-{kind}-{self.version}-linux-{system.machine()}.tar.gz".lower()
         return next((a for a in self.assets if a.name.lower() == wanted), None)
 
 
@@ -106,8 +110,10 @@ def is_portable() -> bool:
 
 
 def can_install() -> bool:
-    """Only the built app replaces itself; a copy run from the source code does not."""
-    return bool(getattr(sys, "frozen", False)) and system.WINDOWS
+    """Only the built app replaces itself; a copy run from the source code does not. On Linux
+    a package belongs to the system, and the app for Mac is replaced by hand."""
+    return bool(getattr(sys, "frozen", False)) and (
+        system.WINDOWS or not system.MAC and is_portable())
 
 
 def download(asset: Asset, progress: Callable[[int], None] = lambda done: None) -> bytes:
@@ -178,12 +184,19 @@ def replace_portable(data: bytes) -> Path:
     A running program cannot be overwritten, but it can be renamed: this one moves aside,
     and is deleted at the next start (see remove_old_portable).
     """
+    if not system.WINDOWS:  # Packed, so that it stays a program when it is downloaded by hand.
+        try:
+            with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as bundle:
+                data = bundle.extractfile("ImmersionVPN-Portable").read()
+        except (tarfile.TarError, KeyError, AttributeError, EOFError) as error:
+            raise UpdateError(NOT_STARTED) from error
     program = Path(sys.executable)
     old = program.with_name(program.stem + ".old.exe")
     old.unlink(missing_ok=True)
     fresh = program.with_name(program.stem + ".new.exe")
     try:
         fresh.write_bytes(data)
+        fresh.chmod(0o755)
         program.rename(old)
         try:
             fresh.rename(program)
@@ -207,4 +220,7 @@ def remove_old_portable() -> None:
 
 def start(program: Path) -> None:
     """Start the new portable program. It waits for this one to close (see __main__.py)."""
+    if not system.WINDOWS:
+        subprocess.Popen([str(program)], start_new_session=True)
+        return
     os.startfile(str(program))  # Asks Windows for administrator rights, as a double click.

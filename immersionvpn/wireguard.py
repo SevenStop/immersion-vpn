@@ -26,8 +26,8 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 
-from . import system
-from .config import ServerConfig
+from . import system, unix
+from .config import APPS_METRIC, ServerConfig
 from .engine import _NO_WINDOW, CONNECTED, CONNECTING, DISCONNECTED, FAILED, LOST, RECONNECTING
 from .i18n import N_
 from .tunnel import _ANSWER_SECONDS, Tunnel, TunnelError, _Udp
@@ -38,7 +38,7 @@ WEBSITE = "https://www.wireguard.com/install/"
 TUNNEL = "ImmersionVPN"
 NO_ANSWER = "The server did not respond."
 NOT_STARTED = N_("WireGuard could not start the connection.")
-MARK = "wireguard.on"  # A file that exists while our tunnel does.
+_PLACE = Path("/run/immersionvpn-wireguard")  # Closed to everybody but root.
 _FIRST, _SECOND, _DATA = b"\1\0\0\0", b"\2\0\0\0", b"\4\0\0\0"
 _TAI = 0x400000000000000A
 
@@ -202,7 +202,9 @@ class WireGuardTunnel(Tunnel):
 # -- connecting -------------------------------------------------------------
 
 def find_wireguard() -> str | None:
-    """Path to WireGuard for Windows, or None if it is not installed."""
+    """Path to WireGuard for Windows, or to its tool for Linux, or None if it is not installed."""
+    if not system.WINDOWS:
+        return None if system.MAC else unix.find("wg-quick")
     candidates = [system.override("WIREGUARD_BIN")]
     candidates += [os.path.join(folder, "WireGuard", "wireguard.exe")
                    for folder in system.program_folders()]
@@ -216,18 +218,26 @@ def _run(*command: str) -> subprocess.CompletedProcess:
 
 def remove_tunnel(binary: str) -> None:
     """WireGuard runs as a service, which would outlive this program if it crashed."""
+    if not system.WINDOWS:  # In Linux it is a part of the system, and outlives us as well.
+        path = _PLACE / f"{TUNNEL}.conf"
+        if path.exists():
+            unix.run("wg-quick", "down", str(path))
+        shutil.rmtree(_PLACE, ignore_errors=True)
+        return
     _run(binary, "/uninstalltunnelservice", TUNNEL)
 
 
-def clean_up(folder: Path) -> None:
-    """End a connection that a crash left running."""
+def clean_up() -> None:
+    """End a connection that a crash left running. Needs administrator rights."""
     binary = find_wireguard()
-    if binary and (folder / MARK).exists() and system.is_admin():
-        try:
+    try:
+        if binary and not system.WINDOWS:
             remove_tunnel(binary)
-            (folder / MARK).unlink(missing_ok=True)
-        except (OSError, subprocess.SubprocessError):
-            log.exception("An old WireGuard connection could not be ended")
+        elif binary and _run(system.windows_program("sc.exe"), "query",
+                           f"WireGuardTunnel${TUNNEL}").returncode == 0:
+            remove_tunnel(binary)
+    except (OSError, subprocess.SubprocessError):
+        log.exception("An old WireGuard connection could not be ended")
 
 
 class WireGuardProcess:
@@ -236,11 +246,13 @@ class WireGuardProcess:
     POLL = 0.5
     SILENT = 200  # A live connection renews its keys every two minutes.
 
-    def __init__(self, binary: str, config_text: str, folder: Path,
+    def __init__(self, binary: str, config_text: str,
                  on_state: Callable[[str, str], None],
-                 on_log: Callable[[str], None] = lambda line: None, timeout: float = 40):
-        self._binary, self._config, self._folder = binary, config_text, folder
+                 on_log: Callable[[str], None] = lambda line: None, timeout: float = 40,
+                 on_traffic: Callable[[int, int], None] = lambda down, up: None):
+        self._binary, self._config = binary, config_text
         self._on_state, self._on_log, self._timeout = on_state, on_log, timeout
+        self._on_traffic = on_traffic
         self._stopping = threading.Event()
         self._thread = threading.Thread(target=self._run, name="wireguard", daemon=True)
 
@@ -263,27 +275,27 @@ class WireGuardProcess:
         path = Path(TUNNEL + ".conf")
         try:
             remove_tunnel(self._binary)
-            (self._folder / MARK).touch()
             # It holds the key, and WireGuard runs it with full rights, so it is never kept
             # where other programs could read or change it.
-            private = system.admin_only_folder()
+            private = system.admin_only_folder() if system.WINDOWS else _PLACE
+            private.mkdir(mode=0o700, exist_ok=True)
             path = private / f"{TUNNEL}.conf"  # The tunnel is named after the file.
             path.write_text(self._config, encoding="utf-8")
-            done = _run(self._binary, "/installtunnelservice", str(path))
+            done = _run(self._binary, "/installtunnelservice", str(path)) if system.WINDOWS \
+                else unix.run("wg-quick", "up", str(path))
             if done.returncode:
                 self._on_log(f"wireguard: {done.stderr.strip() or done.returncode}")
             else:
                 if sys.platform == "win32":  # Never by itself when the computer starts.
-                    _run("sc.exe", "config", f"WireGuardTunnel${TUNNEL}", "start=", "demand")
+                    _run(system.windows_program("sc.exe"), "config", f"WireGuardTunnel${TUNNEL}", "start=", "demand")
                 reason = self._watch(path)
         except (OSError, subprocess.SubprocessError) as error:
             log.warning("WireGuard: %s", error)
         finally:
             try:
-                if private:
+                if private and system.WINDOWS:
                     shutil.rmtree(private, ignore_errors=True)
                 remove_tunnel(self._binary)
-                (self._folder / MARK).unlink(missing_ok=True)
             except (OSError, subprocess.SubprocessError):
                 log.exception("WireGuard could not be stopped")
         if self._stopping.is_set():
@@ -302,17 +314,32 @@ class WireGuardProcess:
                 if time.monotonic() - began > self._timeout:
                     return NO_ANSWER
                 continue
-            path.unlink(missing_ok=True)  # It holds the key, and is no longer needed.
+            if system.WINDOWS:  # Elsewhere it is needed to end the connection.
+                path.unlink(missing_ok=True)  # It holds the key, and is no longer needed.
+            self._count()
             now = CONNECTED if time.time() - seen < self.SILENT else RECONNECTING
             if now != state:
+                if state == CONNECTING and "Table = off" in self._config:
+                    # Only chosen apps use the VPN: a way for them that nothing else prefers.
+                    _run(system.windows_program("netsh.exe"), "interface", "ipv4", "add", "route",
+                         "0.0.0.0/0", TUNNEL, f"metric={APPS_METRIC}", "store=active")
                 state = now
                 self._on_log(f"wireguard: {state}")
                 self._on_state(state, "")
         return ""
 
+    def _show(self, what: str) -> subprocess.CompletedProcess:
+        if not system.WINDOWS:
+            return unix.run("wg", "show", TUNNEL, what)
+        return _run(str(Path(self._binary).with_name("wg.exe")), "show", TUNNEL, what)
+
+    def _count(self) -> None:
+        words = self._show("transfer").stdout.split()
+        if len(words) == 3 and words[1].isdigit() and words[2].isdigit():
+            self._on_traffic(int(words[1]), int(words[2]))
+
     def _last_handshake(self) -> int:
         """When the server last answered, or 0."""
-        done = _run(str(Path(self._binary).with_name("wg.exe")), "show", TUNNEL,
-                    "latest-handshakes")
+        done = self._show("latest-handshakes")
         words = done.stdout.split()
         return int(words[-1]) if not done.returncode and words and words[-1].isdigit() else 0

@@ -48,13 +48,21 @@ OPTIONAL = (
 TOR = Source("tor", "Tor", N_(
     "Opens a separate browser window that goes through Tor. Slow, and most streaming services "
     "refuse it. For strong anonymity, use Tor Browser from its website."), tor.WEBSITE)
-# These cannot be built in without an agreement with their makers.
+# These give everyone with a free account a WireGuard profile, which can be imported.
+WITH_ACCOUNT = (
+    Source("proton", "Proton VPN", N_(
+        "A company that runs its own servers and says it keeps no logs. Choose “WireGuard” and "
+        "“Windows” on its page. Free accounts have few countries to choose from."),
+        "https://account.protonvpn.com/downloads"),
+    Source("urnetwork", "URnetwork", N_(
+        "Uses other people's home connections. A free account can have one profile. If you also "
+        "install its own app, others may use your connection too."),
+        "https://ur.io/app/proxies"),
+)
+# This cannot be built in without an agreement with its makers.
 ELSEWHERE = (
     Source("psiphon", "Psiphon", N_("Made to get around censorship. Lets you choose a country."),
            "https://psiphon.ca/en/download.html"),
-    Source("urnetwork", "URnetwork", N_(
-        "Uses other people's home connections. Others may use yours too, so check its settings."),
-        "https://ur.io/"),
 )
 NAMES = {GATE: "VPN Gate", **{s.key: s.name for s in OPTIONAL}, OWN: N_("My profiles")}
 

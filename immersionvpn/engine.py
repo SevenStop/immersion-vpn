@@ -23,19 +23,21 @@ LOST = "The VPN connection was lost."
 REFUSED = "The server refused the connection. It may be full."
 ACTIVE = {CONNECTING, CONNECTED, RECONNECTING}
 
+NO_DNS = "DNS leak protection could not be turned on."
+
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # Text in OpenVPN's log -> what to tell the user. The first match wins.
 _REASONS = (
     ("AUTH_FAILED", REFUSED),
-    ("block_dns", "Windows could not turn on DNS leak protection."),
+    ("block_dns", NO_DNS),
     ("no tap-windows", "OpenVPN's network adapter is missing. Reinstalling OpenVPN should fix it."),
     ("adapters on this system are currently in use",
      "OpenVPN's network adapter is in use by another VPN. Disconnect it and try again."),
     ("access is denied", "Administrator rights are needed to connect."),
     ("requires elevation", "Administrator rights are needed to connect."),
     ("operation not permitted", "Administrator rights are needed to connect."),
-    ("completed with errors", "Windows could not send your traffic through the VPN."),
+    ("completed with errors", "Your traffic could not be sent through the VPN."),
     ("certificate verify failed", "The server's security certificate is not valid."),
     ("verify eku error", "The server's security certificate is not valid."),
     ("verify error", "The server's security certificate is not valid."),
@@ -63,11 +65,13 @@ def find_openvpn() -> str | None:
                 pass
         candidates += [os.path.join(folder, "OpenVPN", "bin", "openvpn.exe")
                        for folder in system.program_folders()]
+    elif system.MAC:
+        # The app brings its own. Homebrew's could be changed by any program of the user, and
+        # it would run with all rights, so only a copy run from the source code uses that.
+        candidates += [str(Path(__file__).resolve().parent / "openvpn")] if system.FROZEN else [
+            "/opt/homebrew/sbin/openvpn", "/usr/local/sbin/openvpn"]
     else:
-        candidates += [
-            "/usr/sbin/openvpn", "/usr/bin/openvpn",
-            "/opt/homebrew/sbin/openvpn", "/usr/local/sbin/openvpn",
-        ]
+        candidates += ["/usr/sbin/openvpn", "/usr/bin/openvpn"]
     return next((path for path in candidates if path and Path(path).is_file()), None)
 
 
@@ -89,6 +93,7 @@ class VpnProcess:
         on_log: Callable[[str], None] = lambda line: None,
         timeout: float = 40,
         refusals: int = 0,
+        on_traffic: Callable[[int, int], None] = lambda down, up: None,
     ):
         self._binary = binary
         self._config = config_text
@@ -96,6 +101,9 @@ class VpnProcess:
         self._on_log = on_log
         self._timeout = timeout
         self._refusals_allowed = refusals
+        self._on_traffic = on_traffic
+        self.address = ""  # Ours inside the VPN, once connected.
+        self._address_known = threading.Event()
         self._refused = 0
         self._giving_up = False
         self._ask_again = False
@@ -192,12 +200,22 @@ class VpnProcess:
                 return
         connection.settimeout(None)
         self._management = connection
-        # Keep reading so that OpenVPN never blocks on a full buffer.
+        # Also keeps OpenVPN from blocking on a full buffer.
         try:
-            while connection.recv(4096):
-                pass
+            connection.sendall(b"state on\nbytecount 2\n")
+            for raw in connection.makefile("rb"):
+                self._read_management(raw.decode("ascii", "replace").strip())
         except OSError:
             pass
+
+    def _read_management(self, line: str) -> None:
+        if found := re.match(r">BYTECOUNT:(\d+),(\d+)", line):
+            self._on_traffic(int(found[1]), int(found[2]))
+        elif line.startswith(">STATE:"):  # time, state, details, our address, ...
+            parts = line.split(",")
+            if len(parts) > 3 and parts[1] in ("ASSIGN_IP", "CONNECTED") and parts[3]:
+                self.address = parts[3]
+                self._address_known.set()
 
     def _read_line(self, line: str, timer: threading.Timer) -> None:
         self._on_log(line)
@@ -228,6 +246,7 @@ class VpnProcess:
             self._reason = ""
             self._was_connected = True
             if not self._stopping:
+                self._address_known.wait(1)  # It arrives another way, and may be a bit later.
                 self._on_state(CONNECTED, "")
         elif "process restarting" in line and self._was_connected and not self._stopping:
             self._on_state(RECONNECTING, "")

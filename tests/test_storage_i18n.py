@@ -1,4 +1,5 @@
 import ast
+import dataclasses
 import hashlib
 import json
 import re
@@ -8,8 +9,9 @@ from pathlib import Path
 
 import pytest
 from conftest import HEADER, row
+from PyQt6 import QtCore
 
-from immersionvpn import countries, engine, i18n, openvpn_setup, services, storage, tor, web
+from immersionvpn import countries, engine, i18n, programs, services, storage, web
 from immersionvpn.dialogs import parse_dns
 from immersionvpn.servers import FeedError, download_feed, parse_feed, split_feed
 from immersionvpn.storage import OFFLINE, OK, Storage, TestResult
@@ -122,10 +124,8 @@ OTHERS = [code for code in storage.LANGUAGES if code not in ("", "en")]
 def test_everything_is_translated(language):
     names = {service.name for service in services.ALL.values()}
     spoken = {reason for _, reason in engine._REASONS} | {engine.LOST}
-    window = (ROOT / "immersionvpn" / "window.py").read_text(encoding="utf-8")
-    spoken |= set(re.findall(r'self\.problem = "([^"]+)"', window))
-    setup = (ROOT / "immersionvpn" / "openvpn_setup.py").read_text(encoding="utf-8")
-    spoken |= set(re.findall(r'SetupError\("([^"]+)"', setup))
+    for path in (ROOT / "immersionvpn").glob("*.py"):
+        spoken |= set(re.findall(r'self\.problem = "([^"]+)"', path.read_text(encoding="utf-8")))
     texts = set(i18n.load(language)["texts"])
     assert not (set(_texts()) | spoken) - texts - {"★", "–", ""} - names
     unused = texts - set(_texts()) - spoken
@@ -159,7 +159,7 @@ def test_follows_the_computers_language(monkeypatch, wanted, language):
         def uiLanguages():
             return wanted
 
-    monkeypatch.setattr(i18n.QLocale, "system", lambda: System)
+    monkeypatch.setattr(QtCore.QLocale, "system", lambda: System)
     assert i18n.system_language() == language
 
 
@@ -180,24 +180,34 @@ def test_dns_setting():
 
 def test_only_the_expected_openvpn_is_run(monkeypatch):
     started = []
-    monkeypatch.setattr(openvpn_setup.subprocess, "run", lambda *a, **k: started.append(a))
+    monkeypatch.setattr(programs.subprocess, "run", lambda *a, **k: started.append(a))
     monkeypatch.setattr(web, "get", lambda *a, **k: web.Page(200, "", b"not openvpn"))
-    with pytest.raises(openvpn_setup.SetupError):
-        openvpn_setup.install()
+    with pytest.raises(programs.SetupError):
+        programs.install(programs.OPENVPN)
     assert not started
 
     class Ended:
         returncode = 0
 
     body = b"the real one"
-    monkeypatch.setattr(openvpn_setup, "SHA256", hashlib.sha256(body).hexdigest())
+    right = dataclasses.replace(programs.OPENVPN, sha256=hashlib.sha256(body).hexdigest())
     monkeypatch.setattr(web, "get", lambda *a, **k: web.Page(200, "", body))
-    monkeypatch.setattr(openvpn_setup.subprocess, "run",
+    monkeypatch.setattr(programs.subprocess, "run",
                         lambda *a, **k: started.append(a) or Ended)
-    openvpn_setup.install()
+    programs.install(right)
     assert started
 
 
 def test_app_and_installer_agree_about_openvpn():
     script = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8")
-    assert openvpn_setup.URL in script and openvpn_setup.SHA256 in script
+    assert programs.OPENVPN.url in script and programs.OPENVPN.sha256 in script
+
+
+def test_a_corrected_clock_does_not_hide_what_was_just_tested(tmp_path):
+    now = time.time()
+    storage = Storage(tmp_path)
+    for name, moment in (("soon", now + 20), ("wrong", now + 4000), ("now", now), ("old", now - 700)):
+        storage.add_result(name, TestResult(moment, OK))
+    assert [name for name, result in storage.results.items() if result.fresh] == ["soon", "now"]
+    storage.save_results()
+    assert set(Storage(tmp_path).results) == {"soon", "now", "old"}

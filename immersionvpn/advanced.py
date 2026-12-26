@@ -625,6 +625,8 @@ class AdvancedPage(QWidget):
         head.addWidget(self.spinner)
         layout.addLayout(head)
         self.status_detail = label(name="muted", wrap=True)
+        self.usage = label(name="muted", wrap=True)
+        self.usage.setToolTip(tr("Time and data since connecting"))
         self.services = Verdicts(table=True)
         self.best_button = QPushButton(tr("Choose for me"))
         self.best_button.setToolTip(tr("Uses the best server among those shown"))
@@ -635,7 +637,7 @@ class AdvancedPage(QWidget):
         self.disconnect_button.clicked.connect(self.disconnect_asked)
         self.services_button = QPushButton(tr("Check streaming services again"))
         self.services_button.clicked.connect(self.check_services)
-        for widget in (self.status_detail, self.services, self.connect_button, self.best_button,
+        for widget in (self.status_detail, self.usage, self.services, self.connect_button, self.best_button,
                        self.disconnect_button, self.services_button):
             layout.addWidget(widget)
         self.tor = TorPanel()
@@ -668,7 +670,11 @@ class AdvancedPage(QWidget):
         area.setWidget(side)
         area.setWidgetResizable(True)
         area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        area.setFixedWidth(290)
+        # Some languages need more room for the longest button.
+        buttons = self.best_button, self.connect_button, self.disconnect_button, self.services_button
+        for button in buttons:
+            button.ensurePolished()
+        area.setFixedWidth(max(290, max(button.sizeHint().width() for button in buttons) + 34))
         side.setAutoFillBackground(False)
         area.viewport().setAutoFillBackground(False)
         return area
@@ -925,7 +931,7 @@ class AdvancedPage(QWidget):
 
     def show_state(self, *, state: str, detail: str, shade: str, found: dict,
                    code: str, busy: bool, active: bool, testing: bool, loading: bool, done: int,
-                   total: int, can_check: bool) -> None:
+                   total: int, can_check: bool, usage: str) -> None:
         self._active, self._testing, self._loading = active, testing, loading
         self.status.setText({
             engine.DISCONNECTED: tr("Not connected"), engine.CONNECTING: tr("Connecting…"),
@@ -935,6 +941,7 @@ class AdvancedPage(QWidget):
         color(self.status, shade)
         self.status_detail.setText(detail)
         self.status_detail.setVisible(bool(detail))
+        self.show_usage(usage)
         self.services.show_results(found, code)
         self.spinner.setVisible(busy)
         self.services_button.setVisible(can_check)
@@ -942,3 +949,7 @@ class AdvancedPage(QWidget):
         self.progress.setValue(done)
         self._tested = tr("{done} of {total} tested", done=done, total=total) if testing else ""
         self._update_buttons()
+
+    def show_usage(self, text: str) -> None:
+        self.usage.setText(text)
+        self.usage.setVisible(bool(text))

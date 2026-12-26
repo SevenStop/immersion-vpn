@@ -2,20 +2,28 @@
 from __future__ import annotations
 
 import ipaddress
+import os
+import time
 from collections import deque
+from pathlib import Path
 
 from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
-    QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget,
-    QVBoxLayout, QWidget,
+    QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QMenu, QMessageBox, QPlainTextEdit,
+    QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from . import APP_NAME, countries, services, sources, system, theme
+from . import (
+    APP_NAME, backup, countries, programs, services, sources, splittunnel, system, theme,
+)
 from .i18n import tr
 from .storage import LANGUAGES, Settings, Storage
-from .widgets import color, label, rename
+from .widgets import Flow, color, label, rename
+
+
+_OTHER = "?"  # A folder that is still to be chosen.
 
 
 def parse_dns(text: str) -> tuple[str, ...]:
@@ -34,6 +42,9 @@ class SettingsDialog(QDialog):
         self.setMinimumWidth(500)
         self._storage = storage
         self._ticks = storage.settings.services  # On the main screen.
+        # What the window should do once this is closed.
+        self.remove_driver = self.wants_import = False
+        self.profile_program: programs.Program | None = None
         settings = storage.settings
         self._boxes: dict[str, QCheckBox | QSpinBox] = {}
 
@@ -97,6 +108,13 @@ class SettingsDialog(QDialog):
         form.addRow(check("test_on_start", tr("Test servers by itself when a country is chosen")))
         form.addRow(check("check_after_connect", tr("Check streaming services after connecting")))
         form.addRow(check("check_updates", tr("Tell me when a new version is available")))
+        form.addRow(check("keep_in_tray", tr("While connected, closing the window only hides it"),
+                          tr("The icon beside the clock opens it again")))
+        if system.FROZEN:
+            form.addRow(check("start_with_system", tr("Start with Windows, beside the clock")
+                              if system.WINDOWS else tr("Start with the computer, beside the clock")))
+        form.addRow(check("connect_at_start", tr("Connect when the app starts"),
+                          tr("To the last server, or else to the best one")))
 
         seconds = " " + tr("seconds")
         form = tab(tr("Testing"))
@@ -154,19 +172,28 @@ class SettingsDialog(QDialog):
             source(box, item)
         self.tor = check("use_tor", sources.TOR.name)
         self.tor.clicked.connect(self._tor_clicked)
-        if system.WINDOWS:
-            line = QWidget()
-            inside = QHBoxLayout(line)
-            inside.setContentsMargins(0, 0, 0, 0)
-            inside.addWidget(self.tor)
-            warning = label(tr("Only for browsing"))
-            color(warning, theme.current.bad)
-            inside.addWidget(warning, 1)
-            source(line, sources.TOR)
+        line = QWidget()
+        inside = QHBoxLayout(line)
+        inside.setContentsMargins(0, 0, 0, 0)
+        inside.addWidget(self.tor)
+        warning = label(tr("Only for browsing"))
+        color(warning, theme.current.bad)
+        inside.addWidget(warning, 1)
+        source(line, sources.TOR)
         form.addRow(label(tr("My profiles"), "cardTitle"))
         form.addRow(label(tr(
-            "Have an account with a VPN service? Choose More → Import VPN profiles to add its "
-            "OpenVPN or WireGuard files."), "muted", wrap=True))
+            "Have an account with a VPN service? Get an OpenVPN or WireGuard file from its website "
+            "and import it here. These services give one to everyone with a free account:"),
+            "muted", wrap=True))
+        for item in sources.WITH_ACCOUNT:
+            source(label(item.name), item)
+        bring = QPushButton(tr("Import VPN profiles…"))
+        bring.clicked.connect(self._import)
+        form.addRow(bring)
+        if programs.installable() and not programs.find(programs.WIREGUARD):
+            wire = QPushButton(tr("Install WireGuard, which most of them need"))
+            wire.clicked.connect(self._install_wireguard)
+            form.addRow(wire)
         form.addRow(label(tr("Other free networks"), "cardTitle"))
         form.addRow(label(tr("These work only with their own apps."), "muted", wrap=True))
         for item in sources.ELSEWHERE:
@@ -179,20 +206,44 @@ class SettingsDialog(QDialog):
             "leak_protection", tr("Prevent location leaks (recommended)"),
             tr("Blocks IPv6 and outside DNS while connected, because either can show websites "
                "your real location. Turn off only if connections do not work.")))
-        form.addRow(check("auto_reconnect", tr("If a connection is lost, try the next best server"),
+        form.addRow(check("reconnect", tr("If a connection is lost, try the next best server"),
                           tr("Your normal connection is used in between, unless the kill switch "
                              "is on")))
-        if system.WINDOWS:
-            form.addRow(check(
-                "kill_switch", tr("Kill switch: block the internet if the VPN connection drops")))
-            form.addRow(label(tr(
-                "Nothing then leaves outside the VPN until you connect again or unblock it. "
-                "Your home network stays reachable. Uses Windows Firewall."), "muted", wrap=True))
+        form.addRow(check(
+            "kill_switch", tr("Kill switch: block the internet if the VPN connection drops")))
+        form.addRow(label(tr(
+            "Nothing then leaves outside the VPN until you connect again or unblock it. "
+            "Your home network stays reachable."), "muted", wrap=True))
         row(tr("Servers “Choose for me” tries"), number("fallback_attempts"))
         row(tr("Give up connecting after"), number("connect_seconds", seconds))
         row(tr("DNS servers"), self.dns)
 
+        if splittunnel.supported():
+            self._build_apps(tab(tr("Apps")), settings, choice)
+
         form = tab(tr("Data"))
+        form.addRow(label(tr("The same settings on all your computers"), "cardTitle"))
+        form.addRow(label(tr(
+            "Choose a folder that OneDrive, Google Drive or Dropbox keeps the same on your "
+            "computers. The app saves your settings and favourites there. No account is needed, "
+            "and nothing goes to the makers of this app."), "muted", wrap=True))
+        folders = [(name, path) for name, path in backup.cloud_folders()]
+        if settings.sync_folder and settings.sync_folder not in [path for _, path in folders]:
+            folders.append((settings.sync_folder, settings.sync_folder))
+        self.sync = choice(settings.sync_folder, (
+            (tr("Only on this computer"), ""), *folders, (tr("Another folder…"), _OTHER)))
+        self.sync.activated.connect(self._sync_chosen)
+        self.sync_password = QLineEdit(backup.load_password(storage))
+        self.sync_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.sync_password.setPlaceholderText(tr("Leave empty to keep them out"))
+        self.sync_password.setToolTip(tr(
+            "Your VPN profiles hold keys and passwords, so they are only saved there encrypted "
+            "with this password. Use the same one on each computer."))
+        row(tr("Folder"), self.sync)
+        row(tr("Password for VPN profiles"), self.sync_password)
+        form.addRow(label(tr(
+            "To do it by hand, use More → Save settings to a file."), "muted", wrap=True))
+        form.addRow(label(tr("On this computer"), "cardTitle"))
         self.clear_results = QPushButton(tr("Forget all test results"))
         self.clear_results.clicked.connect(self._clear_results)
         self.clear_hidden = QPushButton(
@@ -217,6 +268,104 @@ class SettingsDialog(QDialog):
         layout.addWidget(buttons)
         self.setMinimumWidth(max(500, tabs.tabBar().sizeHint().width() + 40))
         self.setMinimumHeight(500)
+
+    def _build_apps(self, form: QFormLayout, settings: Settings, choice) -> None:
+        """Which programs use the VPN. For those who look for it; at first, all of them do."""
+        form.addRow(label(tr("Which apps use the VPN?"), "cardTitle"))
+        self.split = choice(settings.split_mode, (
+            (tr("All apps"), splittunnel.OFF),
+            (tr("All except the ones below"), splittunnel.SKIP),
+            (tr("Only the ones below"), splittunnel.ONLY)))
+        self.split.setAccessibleName(tr("Which apps use the VPN?"))
+        self.split.activated.connect(self._split_chosen)
+        form.addRow(self.split)
+        self.apps = QListWidget()
+        self.apps.setAccessibleName(tr("Chosen apps"))
+        self.apps.setMinimumHeight(130)
+        for path in settings.split_apps:
+            self._add_app(path)
+        form.addRow(self.apps)
+        add = QPushButton(tr("Add a running app") + " ▾")
+        menu = QMenu(add)
+        menu.aboutToShow.connect(lambda: self._fill_running(menu))
+        add.setMenu(menu)
+        browse = QPushButton(tr("Choose a program file…"))
+        browse.clicked.connect(self._browse_app)
+        remove = QPushButton(tr("Remove"))
+        remove.clicked.connect(lambda: [self.apps.takeItem(self.apps.row(item))
+                                        for item in self.apps.selectedItems()])
+        line = Flow()
+        for button in (add, browse, remove):
+            line.addWidget(button)
+        form.addRow(line)
+        self._app_parts = (self.apps, add, browse, remove)
+        self.split_note = label(name="muted", wrap=True)
+        form.addRow(self.split_note)
+        if splittunnel.installed():
+            self.driver_button = QPushButton(tr("Remove the driver"), objectName="quiet")
+            self.driver_button.clicked.connect(self._remove_driver)
+            form.addRow(self.driver_button)
+        self._show_split()
+
+    def _show_split(self) -> None:
+        mode = self.split.currentData()
+        for widget in self._app_parts:
+            widget.setEnabled(mode != splittunnel.OFF)
+        self.split_note.setText({
+            splittunnel.OFF: tr("Everything on this computer goes through the VPN while connected."),
+            splittunnel.SKIP: tr(
+                "Useful for a bank or a game that does not like VPNs. These apps keep your normal "
+                "address."),
+            splittunnel.ONLY: tr(
+                "Useful to watch in one browser and leave everything else as it is. Add that "
+                "browser. All other apps keep your normal address."),
+        }[mode])
+
+    def _split_chosen(self) -> None:
+        if self.split.currentData() and not splittunnel.installed() and not confirm_driver(self):
+            self.split.setCurrentIndex(0)
+        self.remove_driver = False
+        self._show_split()
+
+    def _add_app(self, path: str) -> None:
+        if path and not self.apps.findItems(path, Qt.MatchFlag.MatchFixedString):
+            self.apps.addItem(path)
+
+    def _fill_running(self, menu: QMenu) -> None:
+        menu.clear()
+        for path in splittunnel.own_apps():
+            action = menu.addAction(Path(path).stem.replace("&", "&&"),
+                                    lambda path=path: self._add_app(path))
+            action.setToolTip(path)
+        menu.setToolTipsVisible(True)
+
+    def _browse_app(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, tr("Choose a program file…").rstrip("…"), "", "(*.exe)")
+        self._add_app(os.path.normpath(path) if path else "")
+
+    def _remove_driver(self) -> None:
+        self.remove_driver = True
+        self.split.setCurrentIndex(0)
+        self.driver_button.setEnabled(False)
+        self._show_split()
+
+    def _import(self) -> None:
+        self.wants_import = True
+        self._save()
+
+    def _install_wireguard(self) -> None:
+        self.profile_program = programs.WIREGUARD
+        self._save()
+
+    def _sync_chosen(self) -> None:
+        if self.sync.currentData() != _OTHER:
+            return
+        path = QFileDialog.getExistingDirectory(self, tr("Another folder…").rstrip("…"))
+        if path:
+            path = os.path.normpath(path)
+            self.sync.insertItem(self.sync.count() - 1, path, path)
+        self.sync.setCurrentIndex(max(0, self.sync.findData(path)))
 
     def _tor_clicked(self, on: bool) -> None:
         if on and not confirm_tor(self):
@@ -246,6 +395,9 @@ class SettingsDialog(QDialog):
         self.language.setCurrentIndex(0)
         self.theme.setCurrentIndex(0)
         self.dns.clear()
+        if splittunnel.supported():
+            self.split.setCurrentIndex(0)
+            self._show_split()
 
     def _save(self) -> None:
         try:
@@ -255,6 +407,18 @@ class SettingsDialog(QDialog):
                 "DNS servers must be one or two addresses such as 8.8.8.8."))
             return
         settings = self._storage.settings
+        if splittunnel.supported():
+            apps = [self.apps.item(n).text() for n in range(self.apps.count())]
+            if self.split.currentData() and not apps:
+                QMessageBox.warning(self, tr("Settings"), tr(
+                    "Add at least one app, or let all apps use the VPN."))
+                return
+            settings.split_mode, settings.split_apps = self.split.currentData(), apps
+        folder = self.sync.currentData()
+        if folder and folder != settings.sync_folder:
+            self._ask_which_settings(folder)
+        settings.sync_folder = folder
+        backup.save_password(self._storage, self.sync_password.text() if folder else "")
         for name, box in self._boxes.items():
             setattr(settings, name,
                     box.isChecked() if isinstance(box, QCheckBox) else box.value())
@@ -274,6 +438,58 @@ class SettingsDialog(QDialog):
         settings.dns = ", ".join(dns)
         self._storage.save_settings()
         self.accept()
+
+    def _ask_which_settings(self, folder: str) -> None:
+        """A folder may already hold the settings of another computer."""
+        settings = self._storage.settings
+        if not (Path(folder) / backup.NAME).is_file():
+            settings.changed = settings.changed or 1
+            return
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle(tr("Settings"))
+        box.setText(tr("This folder already has settings from another computer."))
+        theirs = box.addButton(tr("Use those here"), QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(tr("Replace them with mine"), QMessageBox.ButtonRole.DestructiveRole)
+        box.setDefaultButton(theirs)
+        box.exec()
+        settings.changed = 0 if box.clickedButton() is theirs else time.time()
+
+
+def save_settings_file(storage: Storage, parent: QWidget) -> None:
+    password = ""
+    if storage.profiles:
+        password, given = QInputDialog.getText(
+            parent, tr("Save settings to a file…").rstrip("…"), tr(
+                "To include your VPN profiles, choose a password for the file.\n"
+                "Leave it empty to save everything except them."), QLineEdit.EchoMode.Password)
+        if not given:
+            return
+    save_text(parent, backup.NAME, backup.pack(storage, password))
+
+
+def load_settings_file(storage: Storage, parent: QWidget) -> bool:
+    title = tr("Load settings from a file…").rstrip("…")
+    path, _ = QFileDialog.getOpenFileName(parent, title, "", "(*.json)")
+    if not path:
+        return False
+    try:
+        with open(path, encoding="utf-8") as file:
+            text = file.read(backup.LIMIT)
+        password = ""
+        if backup.has_profiles(text):
+            password, given = QInputDialog.getText(
+                parent, title, tr("The password for the VPN profiles in this file.\n"
+                                  "Leave it empty to load everything except them."),
+                QLineEdit.EchoMode.Password)
+            if not given:
+                return False
+        backup.unpack(storage, text, password)
+    except (OSError, UnicodeDecodeError, backup.BackupError) as error:
+        QMessageBox.warning(parent, title, tr(str(error) if isinstance(
+            error, backup.BackupError) else backup.UNREADABLE))
+        return False
+    return True
 
 
 class LoginDialog(QDialog):
@@ -295,7 +511,8 @@ class LoginDialog(QDialog):
             "for OpenVPN, so look on the page where you got the files."), wrap=True))
         form.addRow(label(tr("User name")), self.username)
         form.addRow(label(tr("Password")), self.password)
-        form.addRow(label(tr("They are saved encrypted, for this Windows user only."),
+        form.addRow(label(tr("They are saved encrypted, for this Windows user only.")
+                          if system.WINDOWS else tr("Only you can read where they are saved."),
                           "muted", wrap=True))
         buttons = QDialogButtonBox()
         save = buttons.addButton(tr("Save"), QDialogButtonBox.ButtonRole.AcceptRole)
@@ -341,6 +558,21 @@ def confirm_tor(parent: QWidget) -> bool:
         "and most streaming services refuse it."))
     accept = box.addButton(tr("Turn on"), QMessageBox.ButtonRole.AcceptRole)
     box.setDefaultButton(box.addButton(tr("Cancel"), QMessageBox.ButtonRole.RejectRole))
+    box.exec()
+    return box.clickedButton() is accept
+
+
+def confirm_driver(parent: QWidget) -> bool:
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Question)
+    box.setWindowTitle(tr("Which apps use the VPN?"))
+    box.setText(tr("This needs a driver, a small part of Windows itself."))
+    box.setInformativeText(tr(
+        "It was made and signed by Mullvad, another VPN service, and is downloaded when you save "
+        "the settings. It only runs while you are connected, and you can remove it here at any "
+        "time."))
+    accept = box.addButton(tr("Install it"), QMessageBox.ButtonRole.AcceptRole)
+    box.addButton(tr("Cancel"), QMessageBox.ButtonRole.RejectRole)
     box.exec()
     return box.clickedButton() is accept
 

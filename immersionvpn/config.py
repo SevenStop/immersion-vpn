@@ -11,7 +11,7 @@ import base64
 import binascii
 import ipaddress
 import re
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, fields, replace
 
 CIPHERS = {
     "AES-128-CBC", "AES-192-CBC", "AES-256-CBC",
@@ -236,13 +236,87 @@ def parse_wireguard(text: str) -> ServerConfig:
         addresses=addresses, dns=tuple(resolvers), psk=_wg_key(psk) if psk else "")
 
 
+def to_plain(config: ServerConfig) -> dict:
+    """The settings as plain values, to send to the helper."""
+    return asdict(config)
+
+
+def from_plain(data: dict) -> ServerConfig:
+    """The opposite, checking every value again.
+
+    The helper runs with administrator rights (see helper.py), so it trusts nothing it is
+    sent. Each value must look exactly like what the readers above would have produced.
+    """
+    known = {field.name: field for field in fields(ServerConfig)}
+    if not isinstance(data, dict) or set(data) - set(known):
+        raise ConfigError("unknown setting")
+    values = {name: tuple(value) if isinstance(value, list) else value
+              for name, value in data.items()}
+    try:
+        config = ServerConfig(**values)
+    except TypeError:
+        raise ConfigError("missing setting") from None
+    texts = [getattr(config, name) for name, field in known.items() if field.type == "str"]
+    lists = [*config.addresses, *config.dns] if (
+        type(config.addresses) is tuple and type(config.dns) is tuple) else [None]
+    if any(type(text) is not str for text in (*texts, *lists)) or type(config.port) is not int \
+            or type(config.negotiate) is not bool or type(config.needs_login) is not bool:
+        raise ConfigError("wrong kind of value")
+
+    def need(right: object, what: str) -> None:
+        if not right:
+            raise ConfigError(f"invalid {what}")
+
+    need(_HOSTNAME.match(config.host), "host")
+    need(1 <= config.port <= 65535, "port")
+    need(config.cipher in CIPHERS, "cipher")
+    if config.proto == "wireguard":
+        for key in (config.ca, config.key, *([config.psk] if config.psk else [])):
+            _wg_key(key)
+        try:
+            need(config.addresses and all(
+                str(ipaddress.ip_interface(part)) == part for part in config.addresses), "address")
+            need(all(str(ipaddress.ip_address(part)) == part for part in config.dns), "dns")
+        except ValueError:
+            raise ConfigError("invalid address") from None
+        return config
+    need(config.proto in ("tcp", "udp"), "proto")
+    need(config.auth in DIGESTS, "auth")
+    for block in (config.ca, config.cert, config.key):
+        need(not block or all(
+            _PEM.match(item) for item in re.split(r"(?<=-----)\n(?=-----BEGIN)", block)), "key")
+    need(config.ca, "ca")
+    if config.username or config.password:
+        _check_login(config.username, config.password)
+    need(not config.name or _HOSTNAME.match(config.name), "name")
+    need(config.static_kind in ("", "tls-auth", "tls-crypt"), "static key")
+    need(bool(config.static_kind) == bool(config.static_key), "static key")
+    need(not config.static_key or re.fullmatch(r"[0-9a-f]{512}", config.static_key), "static key")
+    need(config.key_direction in ("", "0", "1"), "key direction")
+    return config
+
+
+# Higher than any usual route, so that only what asks for the VPN's own address uses it.
+APPS_METRIC = 9000
+
+
 def build_wireguard(config: ServerConfig, *, leak_protection: bool = True,
-                    dns: tuple[str, ...] = ()) -> str:
-    """With all traffic allowed, WireGuard for Windows also blocks everything outside."""
-    allowed = "0.0.0.0/0, ::/0" if leak_protection else "0.0.0.0/1, 128.0.0.0/1"
+                    dns: tuple[str, ...] = (), only_apps: bool = False,
+                    ipv6: bool = True) -> str:
+    """With all traffic allowed, WireGuard for Windows also blocks everything outside.
+
+    ``only_apps`` leaves the computer's routes alone; see splittunnel.py. Without ``ipv6``
+    this computer has none, and could not be given an address of that kind.
+    """
+    allowed = "0.0.0.0/0, ::/0" if leak_protection and not only_apps \
+        else "0.0.0.0/1, 128.0.0.0/1"
+    addresses = config.addresses
+    if not ipv6:
+        allowed = allowed.removesuffix(", ::/0")
+        addresses = [address for address in addresses if ":" not in address]
     return "\n".join([
-        "[Interface]", f"PrivateKey = {config.key}", f"Address = {', '.join(config.addresses)}",
-        f"DNS = {', '.join(dns or config.dns or DEFAULT_DNS)}", "",
+        "[Interface]", f"PrivateKey = {config.key}", f"Address = {', '.join(addresses)}",
+        "Table = off" if only_apps else f"DNS = {', '.join(dns or config.dns or DEFAULT_DNS)}", "",
         "[Peer]", f"PublicKey = {config.ca}",
         *([f"PresharedKey = {config.psk}"] if config.psk else []),
         f"AllowedIPs = {allowed}", f"Endpoint = {config.host}:{config.port}",
@@ -251,13 +325,21 @@ def build_wireguard(config: ServerConfig, *, leak_protection: bool = True,
 
 def build_config(
     config: ServerConfig, *, leak_protection: bool = True, windows: bool = True,
-    handshake_only: bool = False, dns: tuple[str, ...] = (),
+    handshake_only: bool = False, dns: tuple[str, ...] = (), only_apps: bool = False,
+    ipv6: bool = True,
 ) -> str:
     """Write the profile OpenVPN will actually run.
 
+    ``only_apps`` keeps the computer's own connection for everything that does not ask for
+    the VPN's address; see splittunnel.py.
+
     ``handshake_only`` logs in to the server without creating a network adapter
     or touching routes, so it needs no administrator rights.
+
+    Without ``ipv6`` this computer has none: nothing to protect, and an address of that kind
+    could not be given to it.
     """
+    leaves_ipv6 = leak_protection and ipv6
     ciphers = list(dict.fromkeys([*MODERN_CIPHERS, config.cipher]))
     lines = [
         "client",
@@ -295,10 +377,13 @@ def build_config(
             "dev tun",
             # Servers usually ask for this too; ours replaces theirs.
             'pull-filter ignore "redirect-gateway"',
-            f"redirect-gateway def1{' ipv6' if leak_protection else ''}",
-            # Used in addition to any resolver the server announces.
-            *(f"dhcp-option DNS {ipaddress.IPv4Address(address)}"
-              for address in dns or DEFAULT_DNS),
+            *([f"route 0.0.0.0 0.0.0.0 vpn_gateway {APPS_METRIC}",
+               'pull-filter ignore "dhcp-option"', 'pull-filter ignore "block-outside-dns"',
+               *(["redirect-gateway ipv6 !ipv4"] if leaves_ipv6 else [])] if only_apps else [
+                f"redirect-gateway def1{' ipv6' if leaves_ipv6 else ''}",
+                # Used in addition to any resolver the server announces.
+                *(f"dhcp-option DNS {ipaddress.IPv4Address(address)}"
+                  for address in dns or DEFAULT_DNS)]),
         ]
         if leak_protection:
             # VPN Gate tunnels are IPv4 only. Without this, IPv6 traffic would
@@ -306,10 +391,10 @@ def build_config(
             lines += [
                 'pull-filter ignore "ifconfig-ipv6"',
                 'pull-filter ignore "route-ipv6"',
-                "ifconfig-ipv6 fd15:53b6:dead::2/64 fd15:53b6:dead::1",
-                "block-ipv6",
             ]
-            if windows:
+            if ipv6:
+                lines += ["ifconfig-ipv6 fd15:53b6:dead::2/64 fd15:53b6:dead::1", "block-ipv6"]
+            if windows and not only_apps:
                 lines.append("block-outside-dns")
     for tag in ("ca", "cert", "key"):
         if getattr(config, tag):

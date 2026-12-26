@@ -18,13 +18,13 @@ def download(self):
     QTimer.singleShot(200, self.close)
 
 window.MainWindow.start = download
-app.engine.find_openvpn = lambda: "openvpn"
+app.programs.find = lambda program: "openvpn"
 app.main()
 """
 
 
 def test_a_download_does_not_keep_the_closed_app_running(tmp_path):
-    folder = tmp_path / "ImmersionVPN"
+    folder = tmp_path / ("ImmersionVPN" if sys.platform == "win32" else "immersionvpn")
     folder.mkdir()
     (folder / "settings.json").write_text('{"notice_accepted": true}')
     started = time.monotonic()

@@ -40,7 +40,7 @@ def test_connect_then_clean_stop(start):
 
 
 @pytest.mark.parametrize("mode, text", [
-    ("refused", "refused"), ("errors", "could not send your traffic"),
+    ("refused", "refused"), ("errors", "could not be sent"),
 ])
 def test_failures_are_explained(start, mode, text):
     _, states = start(mode)

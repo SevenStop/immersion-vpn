@@ -15,7 +15,8 @@ def bundle(program):
     """What the Tor Project's archive looks like, and some files that must be left out."""
     made = io.BytesIO()
     with tarfile.open(fileobj=made, mode="w:gz") as archive:
-        for name, data in (("tor/tor.exe", program), ("data/geoip", b"# x\n16,31,DE\n32,40,??\n"),
+        for name, data in (*((name, program) for name in tor._FILES if "tor/" in name),
+                           ("data/geoip", b"# x\n16,31,DE\n32,40,??\n"),
                            ("data/geoip6", b""), ("../evil.exe", b"evil")):
             item = tarfile.TarInfo(name)
             item.size = len(data)
@@ -34,7 +35,7 @@ def test_only_the_expected_tor_is_run(tmp_path, monkeypatch):
     program = tor.install(tmp_path / "tor")
     assert program.read_bytes() == b"the program"
     assert sorted(p.name for p in tmp_path.rglob("*") if p.is_file()) == [
-        "geoip", "geoip6", "tor.exe"]
+        *sorted(tor._FILES.values())]
     tor.install(tmp_path / "tor")
     assert len(asked) == 2  # Not downloaded again ...
     program.write_bytes(b"changed")

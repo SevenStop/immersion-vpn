@@ -27,4 +27,10 @@ if mode == "drops":
     sys.exit(1)
 if mode == "stubborn":
     time.sleep(60)
-management.recv(100)
+management.sendall(b">BYTECOUNT:2000,300\r\n>STATE:1,CONNECTED,SUCCESS,10.8.0.6,192.0.2.1\r\n")
+said = b""
+while b"SIGTERM" not in said:
+    more = management.recv(100)
+    if not more:
+        break
+    said += more

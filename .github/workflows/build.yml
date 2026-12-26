@@ -14,8 +14,8 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - run: python -m pip install -e ".[dev]"
@@ -33,7 +33,7 @@ jobs:
         run: |
           $version = python -c "import immersionvpn; print(immersionvpn.__version__)"
           Rename-Item dist\ImmersionVPN-Portable.exe "ImmersionVPN-Portable-$version.exe"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: |
@@ -41,20 +41,98 @@ jobs:
             dist/ImmersionVPN-Portable-*.exe
           if-no-files-found: error
 
-  # A tag such as v0.9.0 publishes a release. The app installs updates from it, by these
+  linux:
+    runs-on: ubuntu-22.04  # The oldest one: what it builds also runs on newer systems.
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y openvpn nftables xvfb libegl1 libxkbcommon-x11-0 libxcb-cursor0 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+            libxcb-shape0 libxcb-xinerama0
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - run: pyinstaller --noconfirm packaging/immersionvpn.spec
+      - run: python packaging/linux.py
+      - name: The built app starts
+        run: |
+          dist/ImmersionVPN-Portable --version
+          sudo apt-get install -y ./dist/*.deb
+          immersion-vpn --version
+          timeout 15 xvfb-run immersion-vpn || [ $? = 124 ]
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: |
+            dist/ImmersionVPN-*.deb
+            dist/ImmersionVPN-Portable-*.tar.gz
+          if-no-files-found: error
+      - name: Try a real connection  # The servers are other people's, and may be away.
+        continue-on-error: true
+        run: sudo -E env "PATH=$PATH" python tools/check_connecting.py
+
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {kind: apple, runner: macos-15}
+          - {kind: intel, runner: macos-15-intel}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/cache@v6
+        id: openvpn
+        with:
+          path: build/openvpn*
+          key: openvpn-${{ matrix.kind }}-${{ hashFiles('packaging/mac.sh') }}
+      - if: steps.openvpn.outputs.cache-hit != 'true'
+        run: packaging/mac.sh openvpn
+      - run: python -m pip install -e ".[dev]" pillow
+      - run: python -m pytest
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - run: packaging/mac.sh app
+      - name: The built app starts
+        run: |
+          "dist/Immersion VPN.app/Contents/MacOS/ImmersionVPN" --version
+          open "dist/Immersion VPN.app" && sleep 15
+          screencapture -x dist/screen.png || true
+          pgrep -lf "Immersion VPN.app"
+          pkill -f "Immersion VPN.app"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac-${{ matrix.kind }}
+          path: |
+            dist/ImmersionVPN-*.dmg
+            dist/screen.png
+          if-no-files-found: error
+      - name: Try a real connection  # The servers are other people's, and may be away.
+        continue-on-error: true
+        run: sudo -E env "PATH=$PATH" "OPENVPN_BIN=$PWD/build/openvpn" python tools/check_connecting.py
+
+  # A tag such as v0.10.0 publishes a release. The app installs updates from it, by these
   # file names and by the SHA-256 that GitHub lists for each file.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: windows
+    needs: [windows, linux, mac]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
-          name: windows
           path: dist
+          merge-multiple: true
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -64,4 +142,4 @@ jobs:
             echo "The tag $GITHUB_REF_NAME does not match the version $version"; exit 1
           fi
           gh release create "$GITHUB_REF_NAME" --title "Immersion VPN $version" --generate-notes \
-            "dist/ImmersionVPN-Setup-$version.exe" "dist/ImmersionVPN-Portable-$version.exe"
+            dist/ImmersionVPN-*"$version"*

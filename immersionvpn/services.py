@@ -453,9 +453,6 @@ LOCAL = (
     Service("monomax", "Monomax", "https://www.monomax.me/",
             _sees(r'data-country-code="(\w\w)"'), _in("TH"), names_country=True,
             enough=_contains(rb'data-country-code="\w\w"')),
-    Service("4gtv", "4GTV", "https://api2.4gtv.tv/Web/IsTaiwanArea",
-            lambda a: _choose(a.text, '"Data":"Y"', '"Data":"N"'), _TAIWAN,
-            headers={"Origin": "https://www.4gtv.tv"}),
     Service("hami", "Hami Video",
             "https://hamivideo.hinet.net/api/play.do?id=OTT_VOD_0000249064&freeProduct=1",
             lambda a: _choose(a.text, "06001-107", "06001-106"), _TAIWAN),
@@ -493,6 +490,29 @@ LOCAL = (
             _in("HK", "TH", "SG", "MY", "ID", "PH"), names_country=True, enough=len),
 )
 ALL = {service.key: service for service in (*MAJOR, *LOCAL)}
+
+# Where to watch, for the buttons that open a service once connected.
+SITES = {
+    "netflix": "www.netflix.com", "disney": "www.disneyplus.com", "prime": "www.primevideo.com",
+    "abema": "abema.tv", "dmm": "tv.dmm.com/vod/", "fod": "fod.fujitv.co.jp",
+    "lemino": "lemino.docomo.ne.jp", "radiko": "radiko.jp", "telasa": "www.telasa.jp",
+    "unext": "video.unext.jp", "danime": "animestore.docomo.ne.jp/animestore/", "tver": "tver.jp",
+    "kbs": "onair.kbs.co.kr", "mbc": "onair.imbc.com", "sbs": "www.sbs.co.kr/live",
+    "tving": "www.tving.com", "watcha": "watcha.com", "amediateka": "www.amediateka.ru",
+    "onetv": "www.1tv.ru/live", "ivi": "www.ivi.ru", "wink": "wink.ru", "cw": "www.cwtv.com",
+    "fubo": "www.fubo.tv", "nbc": "www.nbc.com", "paramount": "www.paramountplus.com",
+    "peacock": "www.peacocktv.com", "pluto": "pluto.tv", "iplayer": "www.bbc.co.uk/iplayer",
+    "itvx": "www.itv.com", "cbc": "gem.cbc.ca", "icitele": "ici.radio-canada.ca/tele",
+    "nine": "www.9now.com.au", "ten": "10.com.au", "seven": "7plus.com.au",
+    "iview": "iview.abc.net.au", "sbsau": "www.sbs.com.au/ondemand", "skyde": "sport.sky.de",
+    "zdf": "www.zdf.de", "canal": "www.canalplus.com", "francetv": "www.france.tv",
+    "molotov": "www.molotov.tv", "tf1": "www.tf1.fr", "rtve": "www.rtve.es/play/",
+    "rai": "www.raiplay.it", "vieon": "vieon.vn", "galaxy": "galaxyplay.vn",
+    "monomax": "www.monomax.me", "hami": "hamivideo.hinet.net",
+    "kktv": "www.kktv.me", "viutv": "viu.tv", "sonyliv": "www.sonyliv.com",
+    "zee5": "www.zee5.com", "arte": "www.arte.tv", "dazn": "www.dazn.com",
+    "rakuten": "www.rakuten.tv", "viu": "www.viu.com",
+}
 
 
 def offered_in(service: Service, country: str) -> bool:

@@ -1,7 +1,9 @@
 import hashlib
+import io
 import json
 import os
 import sys
+import tarfile
 
 import pytest
 
@@ -41,7 +43,8 @@ def test_odd_answers_are_ignored():
     assert updates.newer(b"[]", "0.8.0") is None
 
 
-def test_only_own_files_with_a_checksum_can_be_installed():
+def test_only_own_files_with_a_checksum_can_be_installed(monkeypatch):
+    monkeypatch.setattr(updates.system, "WINDOWS", True)
     found = updates.newer(release("v9.0.0", assets=[
         asset("ImmersionVPN-Setup-9.0.0.exe"), asset("ImmersionVPN-Portable-9.0.0.exe"),
         asset("Other.exe", url="https://evil.example/Other.exe"),
@@ -80,7 +83,33 @@ def test_a_download_must_match_its_checksum(monkeypatch):
         updates.download(item)
 
 
+def test_the_portable_version_for_linux_is_packed(tmp_path, monkeypatch):
+    monkeypatch.setattr(updates.system, "WINDOWS", False)
+    monkeypatch.setattr(updates.system, "MAC", False)
+    monkeypatch.setattr(updates.system, "machine", lambda: "amd64")
+    program = tmp_path / "ImmersionVPN-Portable"
+    program.write_bytes(b"old version")
+    monkeypatch.setattr(sys, "executable", str(program))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    name = "ImmersionVPN-Portable-9.0.0-linux-amd64.tar.gz"
+    found = updates.newer(release("v9.0.0", assets=[
+        asset("ImmersionVPN-Portable-9.0.0.exe"), asset(name)]), "0.9.0")
+    assert updates.can_install() and found.file_for(portable=True).name == name
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w:gz") as bundle:
+        item = tarfile.TarInfo("ImmersionVPN-Portable")
+        item.size = len(DATA)
+        bundle.addfile(item, io.BytesIO(DATA))
+    assert updates.replace_portable(packed.getvalue()).read_bytes() == DATA
+    if os.name != "nt":
+        assert os.access(program, os.X_OK)
+    with pytest.raises(updates.UpdateError):
+        updates.replace_portable(b"not packed")
+    assert program.read_bytes() == DATA
+
+
 def test_the_portable_version_replaces_itself(tmp_path, monkeypatch):
+    monkeypatch.setattr(updates.system, "WINDOWS", True)
     program = tmp_path / "ImmersionVPN-Portable.exe"
     program.write_bytes(b"old version")
     monkeypatch.setattr(sys, "executable", str(program))

@@ -50,7 +50,8 @@ class Filters:
         found.services = [key for key in found.services
                           if isinstance(key, str) and key in services.ALL]
         found.statuses = [name for name in found.statuses if name in STATUSES]
-        found.countries = [code for code in found.countries if isinstance(code, str)]
+        found.countries = [code for code in found.countries if isinstance(code, str)
+                           and len(code) in (0, 2)]
         found.sources = [name for name in found.sources
                          if isinstance(name, str) and name in sources.NAMES]
         if found.protocol not in ("", "tcp", "udp", "wireguard"):

@@ -112,6 +112,10 @@ QPushButton#quiet:hover {{ background: {c.raised}; border-color: {c.line}; }}
 QPushButton#quiet:focus {{ border-color: {c.accent}; }}
 QPushButton#quiet:disabled {{ color: {c.muted}; background: transparent; }}
 QPushButton#filter {{ padding: 6px 10px; }}
+QPushButton#star {{ background: transparent; border: 1px solid transparent; padding: 4px 8px;
+    font-size: 17px; color: {c.warn}; }}
+QPushButton#star:hover {{ border-color: {c.line}; }}
+QPushButton#star:focus {{ border-color: {c.accent}; }}
 QPushButton::menu-indicator {{ image: none; width: 0; }}
 QCheckBox {{ spacing: 7px; }}
 QCheckBox::indicator {{ width: 15px; height: 15px; border: 1px solid {c.muted}; border-radius: 2px;

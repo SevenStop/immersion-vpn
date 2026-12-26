@@ -104,7 +104,6 @@ S = services.ALL
     ("galaxy", 400, "", '{"message":"Galaxy Play is not available in your region."}',
      (WRONG_COUNTRY, "")),
     ("monomax", 200, "", '<div id="page-home" data-country-code="TH">', (COUNTRY, "TH")),
-    ("4gtv", 200, "", '{"Success":true,"Data":"N"}', (WRONG_COUNTRY, "")),
     ("hami", 200, "", '{"code":"06001-106"}', (WRONG_COUNTRY, "")),
     ("kktv", 200, "", '{"data":{"country":"US","is_allowed":false}}', (WRONG_COUNTRY, "")),
     ("viutv", 200, "", '{"drmToken":"3b8f"}', (FULL, "")),
