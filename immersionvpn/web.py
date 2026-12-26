@@ -1,4 +1,4 @@
-"""Fetch web pages over the computer's normal internet connection."""
+"""Fetch web pages over the computer's internet connection."""
 from __future__ import annotations
 
 import http.client
@@ -28,12 +28,27 @@ class Page:
         return self.body.decode("utf-8", "replace")
 
 
+# The address to ask from; nothing for the usual one. If only chosen apps use the VPN, what we
+# ask while connected must still go through it.
+source = ""
+
+
+class _Handler(urllib.request.HTTPSHandler):
+    def __init__(self, context: ssl.SSLContext):
+        super().__init__(context=context)
+        self._ours = context
+
+    def https_open(self, request):
+        return self.do_open(http.client.HTTPSConnection, request, context=self._ours,
+                            source_address=(source, 0) if source else None)
+
+
 @lru_cache(maxsize=1)
 def _opener() -> urllib.request.OpenerDirector:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_default_certs()  # Includes any certificate added by antivirus software.
     context.load_verify_locations(certifi.where())
-    return urllib.request.build_opener(urllib.request.HTTPSHandler(context=context))
+    return urllib.request.build_opener(_Handler(context))
 
 
 def get(

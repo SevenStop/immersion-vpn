@@ -15,7 +15,7 @@ from PyQt6.QtGui import QDesktopServices, QIcon
 
 from . import (
     APP_NAME, countries, engine, killswitch, netcheck, netflix, programs, services, sources,
-    splittunnel, system, theme, wireguard,
+    splittunnel, system, theme, web, wireguard,
 )
 from .background import Background, ignore
 from .config import build_config, build_wireguard
@@ -214,9 +214,12 @@ class Connecting:
         settings = self.storage.settings
         if not settings.split_mode or not settings.split_apps or not splittunnel.supported():
             return []
-        # Its checks of the address and the services must also go through the VPN.
-        own = [system.own_program()] if settings.split_mode == splittunnel.ONLY else []
-        return [*settings.split_apps, *own]
+        if settings.split_mode == splittunnel.SKIP:
+            return list(settings.split_apps)
+        # Never this app: the helper is the same program, and what it starts counts as chosen
+        # too. OpenVPN's own connection would be sent through the VPN, and end at once.
+        own = system.own_program().lower()
+        return [app for app in settings.split_apps if app.lower() != own]
 
     def disconnect_vpn(self) -> None:
         process = self._process
@@ -232,6 +235,9 @@ class Connecting:
         if attempt != self._attempt or self._closing:
             return
         self.state = state
+        # Our own checks of the address and the services must go through the VPN as well.
+        web.source = self._process.address if state == engine.CONNECTED and self._process \
+            and not message and self.storage.settings.split_mode == splittunnel.ONLY and self._chosen_apps() else ""
         self.step = message if state == engine.CONNECTING else ""
         self.verified = self.checked = False
         if state in engine.ACTIVE:
@@ -467,7 +473,7 @@ class Connecting:
         """If only some apps use the VPN, only those must not leave outside it."""
         settings = self.storage.settings
         only = settings.split_mode == splittunnel.ONLY and self._chosen_apps()
-        return list(settings.split_apps) if only else []
+        return list(only or [])
 
     def _around(self) -> bool:
         """Whether chosen apps may leave outside the VPN."""

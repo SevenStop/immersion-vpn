@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from immersionvpn import (
     backup, dialogs, engine, filters, helper, problems, programs, services, sources,
-    splittunnel, storage, tray,
+    splittunnel, storage, system, tray, web,
 )
 from immersionvpn.connecting import size
 from immersionvpn.servers import parse_feed
@@ -272,6 +272,8 @@ def test_choosing_apps_installs_the_driver_and_tells_the_helper(chooser, monkeyp
     monkeypatch.setattr(helper.Tasks, "_address", staticmethod(lambda: "192.168.1.5"))
     monkeypatch.setattr(win.rights, "install", installed.append)
     monkeypatch.setattr(FakeProcess, "address", "10.8.0.6")
+    monkeypatch.setattr(web, "source", "")
+    monkeypatch.setattr(system, "own_program", lambda: r"C:\Immersion VPN\ImmersionVPN.exe")
     said = press(monkeypatch, "Install it")
     choose_apps(monkeypatch, "only", APP, APP.upper())  # The same one twice.
     win.open_settings()
@@ -283,9 +285,13 @@ def test_choosing_apps_installs_the_driver_and_tells_the_helper(chooser, monkeyp
     until(lambda: win.verified)
     ((mode, apps, home, tunnel, server),) = started
     assert (mode, home, tunnel, server) == ("only", "192.168.1.5", "10.8.0.6", "198.51.100.3")
-    assert apps[0] == APP and len(apps) == 2  # The app itself checks the VPN's address.
+    assert apps == [APP] and web.source == "10.8.0.6"  # Our own checks still use the VPN.
+    # A user could even pick this app. OpenVPN is started by it, and would lose its connection.
+    win.storage.settings.split_apps.append(system.own_program().upper())
+    assert win._chosen_apps() == [APP]
     win.disconnect_vpn()
     until(lambda: win._process is None)
+    assert web.source == ""
     assert started[-1] == "stopped"
 
 
@@ -530,3 +536,20 @@ def test_a_folder_with_settings_asks_which_to_use(win, two, tmp_path, monkeypatc
         assert "another computer" in said[0]
         assert abs(win.storage.settings.changed - changed) < 5
         assert win.storage.settings.sync_folder == folder
+
+
+def test_pages_can_be_asked_for_from_the_address_inside_the_vpn(monkeypatch):
+    import http.client
+
+    used = []
+
+    def connect(connection):
+        used.append(connection.source_address)
+        raise OSError("enough")
+
+    monkeypatch.setattr(http.client.HTTPSConnection, "connect", connect)
+    for source in ("10.8.0.6", ""):
+        monkeypatch.setattr(web, "source", source)
+        with pytest.raises(web.WebError):
+            web.get("https://example.org")
+    assert used == [("10.8.0.6", 0), None]
